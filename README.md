@@ -90,6 +90,13 @@ cached in `conv-42_fixed_candidates.jsonl`. Questions are stratified by category
 into 70% train, 15% validation, and 15% test partitions. All candidates from one
 question stay in the same partition.
 
+Every useful raw session creates a positive WRITE example before insertion and
+an exact-duplicate negative example after insertion. The latter is a genuine
+zero-marginal-utility operation: the candidate session is already present in
+the selected set. This is necessary because every LoCoMo session is referenced
+by at least one benchmark question, so evidence membership alone has no natural
+WRITE negatives.
+
 ### General LoCoMo construction
 
 First dump fixed retrieval candidates. Candidate-dump mode keeps every raw

@@ -134,6 +134,26 @@ def write_examples(sample_id, sessions, train_questions):
         if label:
             selected_features.append(candidate.mean(axis=0))
             selected_ids.append(session_id)
+            duplicate_case_id = f"{sample_id}:WRITE_DUPLICATE:{session_id}"
+            tensors.append({
+                "operation": 0,
+                "candidate": candidate,
+                "selected": np.stack(selected_features),
+                "context": context,
+                "label": 0,
+                "split": "train",
+                "sample_id": sample_id,
+                "case_id": duplicate_case_id,
+            })
+            metadata.append({
+                "case_id": duplicate_case_id,
+                "operation": "WRITE",
+                "split": "train",
+                "label": 0,
+                "candidate_session": session_id,
+                "selected_sessions": list(selected_ids),
+                "reason": "the same raw session is already present in the selected set",
+            })
     return tensors, metadata
 
 
@@ -350,6 +370,10 @@ def main():
     print(f"saved tensors: {tensor_path}")
     print(f"records: {len(tensors)} labels={Counter(record['label'] for record in tensors)}")
     print(f"splits: {Counter(record['split'] for record in tensors)}")
+    print("split labels:", Counter(
+        (record["split"], record["operation"], record["label"])
+        for record in tensors
+    ))
     for split in ("train", "validation", "test"):
         total = coverage[(split, "questions")]
         exact = coverage[(split, "covered")]

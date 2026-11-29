@@ -47,6 +47,31 @@ LOCAL_EMBEDDING_MODEL=/autodl-pub/models/bge-large-en-v1.5
 
 ## Run
 
+### Dump window-level WRITE training data
+
+Run memory construction for one LoCoMo conversation without retrieval or final
+answering:
+
+```bash
+python run.py \
+  --data locomo \
+  --model deepseek-pro \
+  --sample 42 \
+  --eaes \
+  --semantic_hierarchy \
+  --dump_write_data
+```
+
+The command deliberately ignores normal rewrite caches and writes to
+`data/utility_dumps/conv-42/`. Each session has its own decision JSONL, plus a
+separate reconstructed rewrite JSONL. Every decision contains the exact judge
+input, the full candidate and selected-memory state, the utility components,
+and the KEEP/DROP label. Completed sessions are resumed from the dump rewrite
+file, so an interrupted run continues at the next session.
+
+Use `--write_dump_dir <path>` to select another output root. A new output root
+forces a fresh construction run without deleting existing caches.
+
 Full LoCoMo answer run with DeepSeek Pro:
 
 ```bash

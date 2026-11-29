@@ -3,6 +3,7 @@ sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 import json
 import random
 import re
+from pathlib import Path
 from typing import Dict, Any, List
 import numpy as np
 from prompts import schema as json_scheme
@@ -261,10 +262,16 @@ class Agent(EAESMixin, RetrievalMixin):
     def _first_origin(origin):
         return first_origin(origin)
 
-    def rewrite(self, text:str):
-        return rewrite_windowed_session(self.llm, text, logger=logger)
+    def rewrite(self, text: str, decision_records=None):
+        return rewrite_windowed_session(
+            self.llm, text, logger=logger,
+            decision_records=decision_records,
+        )
 
-    def rewrite_sample(self, sample: dict, rewrite_path: str, session_id_ref: int = 0):
+    def rewrite_sample(
+            self, sample: dict, rewrite_path: str, session_id_ref: int = 0,
+            decision_dir=None, sample_id=None,
+    ):
         # Windowed rewrite is always session-local: do not merge D1/D2/... into one compression window.
         if config.DATASET == "LM":
             session_items = list(sample.items())
@@ -273,7 +280,9 @@ class Agent(EAESMixin, RetrievalMixin):
                 if i < session_id_ref:
                     i += 1
                     continue
-                self.rewrite_sentence(session_id, session, rewrite_path)
+                self.rewrite_sentence(
+                    session_id, session, rewrite_path, decision_dir, sample_id
+                )
                 i += 1
             return
         i=1
@@ -282,14 +291,28 @@ class Agent(EAESMixin, RetrievalMixin):
             if i<session_id_ref:
                 i += 1
                 continue
-            self.rewrite_sentence(session_id, session, rewrite_path)
+            self.rewrite_sentence(
+                session_id, session, rewrite_path, decision_dir, sample_id
+            )
             i+=1
 
 
 
 
-    def rewrite_sentence(self, session_id: int, text: str, rewrite_path: str):
-        rewritten_sentences = self.rewrite(text)
+    def rewrite_sentence(
+            self, session_id: int, text: str, rewrite_path: str,
+            decision_dir=None, sample_id=None,
+    ):
+        decisions = [] if decision_dir else None
+        rewritten_sentences = self.rewrite(text, decisions)
+        if decision_dir:
+            decision_path = Path(decision_dir) / f"{session_id}_write_decisions.jsonl"
+            with decision_path.open("w", encoding="utf-8") as output:
+                for sequence, decision in enumerate(decisions, start=1):
+                    decision["sample_id"] = sample_id
+                    decision["session_id"] = session_id
+                    decision["sequence"] = sequence
+                    output.write(json.dumps(decision, ensure_ascii=False) + "\n")
         file_name = rewrite_path # "result_rewrite.json"
         with open(file_name, "a", encoding="utf-8") as f:
             record = {session_id: rewritten_sentences}

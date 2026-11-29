@@ -39,6 +39,16 @@ parser.add_argument(
 )
 parser.add_argument("--retrieval_only", action="store_true", help="Save retrieval evidence without running the final answer reader.")
 parser.add_argument(
+    "--dump_write_data",
+    action="store_true",
+    help="Regenerate memory construction and save every WRITE/ABSTRACT utility decision, then exit.",
+)
+parser.add_argument(
+    "--write_dump_dir",
+    default="data/utility_dumps",
+    help="Root directory for window-level utility decision dumps.",
+)
+parser.add_argument(
     "--parent_reader_passthrough",
     action="store_true",
     help="Pass recalled Parents directly to the reader and run SELECT on Children only.",
@@ -166,6 +176,8 @@ TOPIC_K=8            # select_topic: number of topic candidates
 EAES_MODE = args.eaes
 SEMANTIC_HIERARCHY = args.semantic_hierarchy
 RETRIEVAL_ONLY = args.retrieval_only
+DUMP_WRITE_DATA = args.dump_write_data
+WRITE_DUMP_DIR = args.write_dump_dir
 DISABLE_EVIDENCE_SELECTOR = args.disable_evidence_selector
 PARENT_READER_PASSTHROUGH = args.parent_reader_passthrough
 UTILITY_TOKEN_BUDGET = args.utility_token_budget
@@ -217,6 +229,7 @@ ADDITIONAL_RE = (
     f"{'_no_selector' if DISABLE_EVIDENCE_SELECTOR else ''}"
     f"{'_parent_passthrough' if PARENT_READER_PASSTHROUGH else ''}"
     f"{'_retrieval' if RETRIEVAL_ONLY else ''}"
+    f"{'_write_dump' if DUMP_WRITE_DATA else ''}"
 ) #"_gpt4o-mini"
 base_dir_t = f"data/{{dataset}}/rewrite{ADDITIONAL_TK}/"
 base_dir_emb = f"data/{{dataset}}/embedding/gpt{ADDITIONAL_EM}/"

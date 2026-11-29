@@ -397,14 +397,20 @@ def main():
                     continue
         with per_sample_log(sample_id=sample_id, dataset=dataset):
             logging.info(f"=== Start processing sample {sample_id} ===")
-            rewrite_path = _resolve_compatible_cache_path(
-                config.rewrite_template.format(
-                    dataset=dataset, sample_id=sample_id
-                ),
-                dataset,
-                sample_id,
-                "rewrite",
-            )
+            decision_dir = None
+            if config.DUMP_WRITE_DATA:
+                decision_dir = Path(config.WRITE_DUMP_DIR) / sample_id
+                decision_dir.mkdir(parents=True, exist_ok=True)
+                rewrite_path = str(decision_dir / f"{sample_id}_rewrite.jsonl")
+            else:
+                rewrite_path = _resolve_compatible_cache_path(
+                    config.rewrite_template.format(
+                        dataset=dataset, sample_id=sample_id
+                    ),
+                    dataset,
+                    sample_id,
+                    "rewrite",
+                )
             expected_session_ids = list(sample)
             rewrite_records = load_jsonl_records(rewrite_path)
             validate_rewrite_cache_prefix(
@@ -422,6 +428,8 @@ def main():
                     sample,
                     rewrite_path,
                     session_id_ref=len(rewrite_records) + 1,
+                    decision_dir=decision_dir,
+                    sample_id=sample_id,
                 )
                 rewrite_records = load_jsonl_records(rewrite_path)
                 validate_rewrite_cache_prefix(
@@ -434,6 +442,13 @@ def main():
                     )
             else:
                 logging.info(f"Rewrite for sample {sample_id} already exists, skipping.")
+
+            if config.DUMP_WRITE_DATA:
+                logging.info(
+                    "WRITE decision dump complete for %s: %s",
+                    sample_id, decision_dir,
+                )
+                continue
 
             embedding_path = _resolve_compatible_cache_path(
                 config.embedding_template.format(

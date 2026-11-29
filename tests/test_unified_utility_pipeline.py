@@ -118,13 +118,25 @@ class UnifiedUtilityPipelineTests(unittest.TestCase):
             {"id": "draft-2", "origin": "D1:2", "text": "duplicate"},
         ]
         kept = []
+        records = []
         with patch(
             "llm.unified_utility_judge.get_unified_utility_judge",
             return_value=judge,
         ):
-            accepted = _keep_new_children(candidates, kept, "source dialogue")
+            accepted = _keep_new_children(
+                candidates, kept, "source dialogue", decision_records=records,
+                window=ChildWindow("D1:1", "D1:2"),
+            )
         self.assertEqual(accepted, candidates[:1])
         self.assertEqual([call[:2] for call in judge.calls], [("WRITE", 0), ("WRITE", 1)])
+        self.assertEqual([record["label"] for record in records], [1, 0])
+        self.assertEqual(records[0]["judge_input"]["selected_set"], [])
+        self.assertEqual(
+            records[1]["judge_input"]["selected_set"], [candidates[0]]
+        )
+        self.assertEqual(records[1]["window"], {
+            "start_origin": "D1:1", "end_origin": "D1:2",
+        })
 
     def test_missing_facts_use_frozen_baseline_and_are_appended_once(self):
         prior = {"id": "D1:1-1", "origin": "D1:1", "text": "prior fact"}
@@ -133,6 +145,7 @@ class UnifiedUtilityPipelineTests(unittest.TestCase):
         repeat = {"id": "D1:2-2", "origin": "D1:2", "text": "prior fact"}
         judge = _Judge([True, True, True, False])
         judge.missing_fact_indices = MagicMock(side_effect=[set(), {1, 2}])
+        records = []
         with patch("agent.rewrite_memory.plan_child_windows", return_value=[
             ChildWindow("D1:1", "D1:1"), ChildWindow("D1:2", "D1:2"),
         ]), patch("agent.rewrite_memory._rewrite_child_window", side_effect=[
@@ -142,7 +155,8 @@ class UnifiedUtilityPipelineTests(unittest.TestCase):
             "llm.unified_utility_judge.get_unified_utility_judge", return_value=judge
         ):
             result = rewrite_semantic_hierarchy_session(
-                None, "time:2022-04-15\ndia_id:D1:1 Nate: Hi.\ndia_id:D1:2 Nate: Hey Jo, I dyed my hair."
+                None, "time:2022-04-15\ndia_id:D1:1 Nate: Hi.\ndia_id:D1:2 Nate: Hey Jo, I dyed my hair.",
+                decision_records=records,
             )
         self.assertEqual(
             [(call[1], call[2]["text"]) for call in judge.calls],
@@ -151,6 +165,13 @@ class UnifiedUtilityPipelineTests(unittest.TestCase):
         self.assertEqual([item["text"] for item in result["sentence"]],
                          [prior["text"], draft["text"], alias["text"]])
         self.assertEqual(result["sentence"][-1]["id"], "D1:2-2")
+        self.assertEqual(
+            [record["candidate_stage"] for record in records],
+            ["draft", "draft", "coverage_recovery", "coverage_recovery"],
+        )
+        self.assertEqual(
+            records[-1]["memory_state"]["selected_set"], [prior]
+        )
 
     def test_relative_time_stays_with_the_fact_that_mentions_it(self):
         output = {"sentence": [

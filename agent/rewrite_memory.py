@@ -417,17 +417,64 @@ def _utility_child(memory):
     }
 
 
-def _keep_new_children(candidates, kept_children, source, logger=None):
+def _record_utility_decision(
+        records, operation, candidate_type, candidate_stage, source,
+        selected_records, candidate_record, utility, window=None,
+):
+    if records is None:
+        return
+    record = {
+        "operation": operation,
+        "candidate_type": candidate_type,
+        "candidate_stage": candidate_stage,
+        "judge_input": {
+            "source": deepcopy(source),
+            "selected_set": [
+                _utility_child(item) if candidate_type == "child" else {
+                    "parent_id": item["parent_id"],
+                    "rewrite_content": item["rewrite_content"],
+                }
+                for item in selected_records
+            ],
+            "candidate": (
+                _utility_child(candidate_record)
+                if candidate_type == "child" else deepcopy(candidate_record)
+            ),
+        },
+        "memory_state": {
+            "selected_set": deepcopy(selected_records),
+            "candidate": deepcopy(candidate_record),
+        },
+        "utility": deepcopy(utility),
+        "label": int(utility["keep"]),
+    }
+    if window is not None:
+        record["window"] = {
+            "start_origin": window.start_origin,
+            "end_origin": window.end_origin,
+        }
+    records.append(record)
+
+
+def _keep_new_children(
+        candidates, kept_children, source, logger=None,
+        decision_records=None, window=None,
+):
     from llm.unified_utility_judge import get_unified_utility_judge
 
     judge = get_unified_utility_judge()
     accepted = []
     for candidate in candidates:
+        selected_before = list(kept_children)
         utility = judge.estimate(
             operation="WRITE",
             source=source,
-            selected_set=[_utility_child(memory) for memory in kept_children],
+            selected_set=[_utility_child(memory) for memory in selected_before],
             candidate=_utility_child(candidate),
+        )
+        _record_utility_decision(
+            decision_records, "WRITE", "child", "draft", source,
+            selected_before, candidate, utility, window,
         )
         if logger:
             logger.info(
@@ -479,7 +526,7 @@ def _plan_parent_groups(llm, turns, children):
     return result
 
 
-def _build_session_parents(llm, turns, children):
+def _build_session_parents(llm, turns, children, decision_records=None):
     from llm.unified_utility_judge import get_unified_utility_judge
 
     groups = _plan_parent_groups(llm, turns, children)
@@ -531,6 +578,14 @@ def _build_session_parents(llm, turns, children):
                 for parent in parents
             ],
             candidate=candidate,
+        )
+        _record_utility_decision(
+            decision_records, "ABSTRACT", "parent", "abstraction",
+            {
+                "complete_raw_session": raw_session,
+                "child_group": payload["child_group"],
+            },
+            parents, candidate, utility,
         )
         if not utility["keep"]:
             continue
@@ -625,7 +680,9 @@ def _rewrite_child_window(
     )
 
 
-def rewrite_semantic_hierarchy_session(llm, text: str, logger=None):
+def rewrite_semantic_hierarchy_session(
+        llm, text: str, logger=None, decision_records=None,
+):
     conversation_time = _conversation_time_from_text(text)
     turns = parse_session_turns(text)
     if not turns:
@@ -671,9 +728,11 @@ def rewrite_semantic_hierarchy_session(llm, text: str, logger=None):
             if facts and drafts else range(len(facts))
         )
         # Freeze the initial WRITE state for all missing-fact comparisons.
-        baseline = [_utility_child(child) for child in generated_memories]
+        baseline_records = list(generated_memories)
+        baseline = [_utility_child(child) for child in baseline_records]
         output["sentence"] = _keep_new_children(
             drafts, generated_memories, source, logger=logger,
+            decision_records=decision_records, window=window,
         )
         for index, fact in enumerate(facts):
             if index not in missing:
@@ -681,6 +740,10 @@ def rewrite_semantic_hierarchy_session(llm, text: str, logger=None):
             utility = judge.estimate(
                 operation="WRITE", source=source, selected_set=baseline,
                 candidate=_utility_child(fact),
+            )
+            _record_utility_decision(
+                decision_records, "WRITE", "child", "coverage_recovery",
+                source, baseline_records, fact, utility, window,
             )
             if logger:
                 logger.info(
@@ -694,7 +757,9 @@ def rewrite_semantic_hierarchy_session(llm, text: str, logger=None):
 
     # IDs become stable only after every candidate has passed WRITE utility.
     finalize_child_memory_ids(generated_memories, turns)
-    parent_outputs = _build_session_parents(llm, turns, generated_memories)
+    parent_outputs = _build_session_parents(
+        llm, turns, generated_memories, decision_records=decision_records
+    )
 
     merged = _empty_rewrite(conversation_time)
     merged.pop("topics", None)
@@ -710,5 +775,9 @@ def rewrite_semantic_hierarchy_session(llm, text: str, logger=None):
     return merged
 
 
-def rewrite_windowed_session(llm, text: str, logger=None):
-    return rewrite_semantic_hierarchy_session(llm, text, logger=logger)
+def rewrite_windowed_session(
+        llm, text: str, logger=None, decision_records=None,
+):
+    return rewrite_semantic_hierarchy_session(
+        llm, text, logger=logger, decision_records=decision_records
+    )

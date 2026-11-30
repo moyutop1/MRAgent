@@ -8,6 +8,7 @@ import torch
 
 from agent.agent import Agent
 from utility.model import SetUtilityModel
+from utility.write_decision_data import build_write_text_records
 
 
 class FakeUtility:
@@ -114,6 +115,84 @@ class SetUtilityModelTests(unittest.TestCase):
         self.assertEqual(utility.selected_sizes, [0, 1])
         self.assertEqual(rewritten, [sessions["session_1"]])
         self.assertEqual(records[1], {"session_2": None})
+
+    def test_write_counterfactuals_hit_target_without_adding_keeps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dump_dir = Path(directory)
+            rewrites = [
+                {f"session_{index}": {"conversation_time": f"2022-01-0{index}"}}
+                for index in range(1, 4)
+            ]
+            (dump_dir / "conv-42_rewrite.jsonl").write_text(
+                "\n".join(json.dumps(row) for row in rewrites) + "\n",
+                encoding="utf-8",
+            )
+            decisions = {index: [] for index in range(1, 4)}
+            selected = [{
+                "id": "D1:1-1", "origin": "D1:1",
+                "text": "Nate stated an existing fact.",
+            }]
+            for index in range(12):
+                session_index = index % 3 + 1
+                label = int(index < 10)
+                decisions[session_index].append({
+                    "operation": "WRITE",
+                    "candidate_stage": "draft",
+                    "judge_input": {
+                        "source": f"time:2022-01-0{session_index}\nsource {index}",
+                        "candidate": {
+                            "id": f"D{session_index}:{index + 1}-1",
+                            "origin": f"D{session_index}:{index + 1}",
+                            "text": f"Nate said useful fact {index}.",
+                        },
+                        "selected_set": selected,
+                    },
+                    "label": label,
+                    "session_id": f"session_{session_index}",
+                    "sequence": len(decisions[session_index]) + 1,
+                })
+            for session_index, rows in decisions.items():
+                (dump_dir / f"session_{session_index}_write_decisions.jsonl").write_text(
+                    "\n".join(json.dumps(row) for row in rows) + "\n",
+                    encoding="utf-8",
+                )
+
+            records = build_write_text_records(
+                dump_dir, "conv-42", target_drops=8,
+                contradiction_keeps=2, seed=7,
+            )
+
+        self.assertEqual(sum(row["label"] == 1 for row in records), 10)
+        self.assertEqual(sum(row["label"] == 0 for row in records), 8)
+        types = {
+            name: [row for row in records if row["counterfactual_type"] == name]
+            for name in (
+                "exact_repeat", "semantic_rewrite", "fusion_coverage",
+                "contradiction_keep",
+            )
+        }
+        self.assertEqual({name: len(rows) for name, rows in types.items()}, {
+            "exact_repeat": 2,
+            "semantic_rewrite": 2,
+            "fusion_coverage": 2,
+            "contradiction_keep": 2,
+        })
+        for row in types["exact_repeat"]:
+            self.assertEqual(row["selected_items"][-1]["text"], row["candidate_text"])
+        for row in types["semantic_rewrite"]:
+            self.assertNotEqual(row["selected_items"][-1]["text"], row["candidate_text"])
+        for row in types["fusion_coverage"]:
+            self.assertIn("Combined stored memory:", row["selected_items"][-1]["text"])
+        for row in types["contradiction_keep"]:
+            self.assertEqual(row["label"], 1)
+            self.assertIn("Conflicting earlier memory:", row["selected_items"][-1]["text"])
+        contradiction_ids = {row["case_id"] for row in types["contradiction_keep"]}
+        drop_sources = {
+            row["counterfactual_of"]
+            for name in ("exact_repeat", "semantic_rewrite", "fusion_coverage")
+            for row in types[name]
+        }
+        self.assertFalse(contradiction_ids & drop_sources)
 
 
 if __name__ == "__main__":

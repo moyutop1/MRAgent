@@ -14,6 +14,7 @@ from llm.rag_utils import get_embeddings
 from memory.controller import MemoryController
 from memory.system import MemorySystem
 from utility.evaluator import node_text, temporal_features
+from utility.write_decision_data import build_write_examples
 
 
 def encode(texts, times):
@@ -85,76 +86,6 @@ def build_memory(agent, raw_text, rewrite_path, keyword_path):
         topic_embeddings,
     )
     agent.store_keyword(str(keyword_path), str(rewrite_path))
-
-
-def write_examples(sample_id, sessions, train_questions):
-    gold = {
-        origin
-        for question in train_questions
-        for origin in question.get("evidence") or []
-    }
-    context = encode(
-        ["operation: retain this raw session before rewriting"],
-        [temporal_features()],
-    )
-    selected_features = []
-    selected_ids = []
-    tensors = []
-    metadata = []
-    for index, (session_id, session) in enumerate(sessions.items(), start=1):
-        lines = [line for line in session.splitlines() if line.strip()]
-        conversation_time = lines[0].removeprefix("time:")
-        candidate = encode(
-            lines,
-            [temporal_features(conversation_time, conversation_time)] * len(lines),
-        )
-        label = int(any(origin.startswith(f"D{index}:") for origin in gold))
-        case_id = f"{sample_id}:WRITE:{session_id}"
-        tensors.append({
-            "operation": 0,
-            "candidate": candidate,
-            "selected": np.stack(selected_features) if selected_features else np.empty((0, candidate.shape[1]), np.float32),
-            "context": context,
-            "label": label,
-            "split": "train",
-            "sample_id": sample_id,
-            "case_id": case_id,
-        })
-        metadata.append({
-            "case_id": case_id,
-            "operation": "WRITE",
-            "split": "train",
-            "label": label,
-            "candidate_session": session_id,
-            "selected_sessions": list(selected_ids),
-            "gold_origins_in_session": sorted(
-                origin for origin in gold if origin.startswith(f"D{index}:")
-            ),
-        })
-        if label:
-            selected_features.append(candidate.mean(axis=0))
-            selected_ids.append(session_id)
-            duplicate_case_id = f"{sample_id}:WRITE_DUPLICATE:{session_id}"
-            tensors.append({
-                "operation": 0,
-                "candidate": candidate,
-                "selected": np.stack(selected_features),
-                "context": context,
-                "label": 0,
-                "split": "train",
-                "sample_id": sample_id,
-                "case_id": duplicate_case_id,
-            })
-            metadata.append({
-                "case_id": duplicate_case_id,
-                "operation": "WRITE",
-                "split": "train",
-                "label": 0,
-                "candidate_session": session_id,
-                "selected_sessions": list(selected_ids),
-                "reason": "the same raw session is already present in the selected set",
-            })
-    return tensors, metadata
 
 
 def retrieval_examples(
@@ -306,10 +237,13 @@ def main():
     parser.add_argument("--exclude_categories", default="5")
     parser.add_argument("--output_dir", default="data/utility/sample42")
     parser.add_argument("--negative_ratio", type=int, default=4)
+    parser.add_argument("--decision_dir")
+    parser.add_argument("--write_target_drops", type=int, default=155)
+    parser.add_argument("--contradiction_keeps", type=int, default=40)
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
 
-    conversations, questions, _, raw_texts = get_data("locomo", args.dataset)
+    _, questions, _, raw_texts = get_data("locomo", args.dataset)
     excluded = {value.strip() for value in args.exclude_categories.split(",") if value.strip()}
     indexed_questions = [
         (index, question)
@@ -344,11 +278,17 @@ def main():
                 }, ensure_ascii=False) + "\n")
                 output.flush()
 
-    train_questions = [
-        question for index, question in indexed_questions if splits[index] == "train"
-    ]
-    write_tensors, write_metadata = write_examples(
-        args.sample, conversations[args.sample], train_questions
+    decision_dir = (
+        Path(args.decision_dir)
+        if args.decision_dir
+        else Path("utility/locomo") / args.sample
+    )
+    write_tensors, write_metadata, write_counts = build_write_examples(
+        decision_dir,
+        args.sample,
+        args.write_target_drops,
+        args.contradiction_keeps,
+        args.seed,
     )
     candidate_path = output_dir / f"{args.sample}_fixed_candidates.jsonl"
     candidate_routes = load_candidate_routes(candidate_path)
@@ -374,6 +314,7 @@ def main():
         (record["split"], record["operation"], record["label"])
         for record in tensors
     ))
+    print(f"write counterfactuals: {write_counts}")
     for split in ("train", "validation", "test"):
         total = coverage[(split, "questions")]
         exact = coverage[(split, "covered")]

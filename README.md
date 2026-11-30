@@ -63,18 +63,22 @@ cp .env.example .env
 
 ### Sample 42 from baseline caches
 
-The baseline rewrite and keyword files can be consumed directly; run logs are
-not required. The builder regenerates embeddings, reconstructs the MRAgent
-graph, extracts question cues, expands every fixed route, and creates both a
-human-readable JSONL file and the tensor dataset. Category 5 is excluded by
-default, leaving the same 199 questions used by the retrieval experiments.
+The builder consumes the baseline rewrite/keyword caches for retrieval and the
+reviewed WRITE decision dump for WRITE supervision; no other run logs are
+required. It regenerates embeddings, reconstructs the MRAgent graph, extracts
+question cues, expands every fixed route, and creates both a human-readable
+JSONL file and the tensor dataset. Category 5 is excluded by default, leaving
+the same 199 questions used by the retrieval experiments.
 
 ```bash
 python -m utility.build_sample42_data \
   --dataset data/dataset_locomo.json \
   --baseline_dir data/locomo/MRAgent_baseline \
+  --decision_dir utility/locomo/conv-42 \
   --sample conv-42 \
   --exclude_categories 5 \
+  --write_target_drops 155 \
+  --contradiction_keeps 40 \
   --output_dir data/utility/sample42
 
 python -m utility.train \
@@ -90,12 +94,14 @@ cached in `conv-42_fixed_candidates.jsonl`. Questions are stratified by category
 into 70% train, 15% validation, and 15% test partitions. All candidates from one
 question stay in the same partition.
 
-Every useful raw session creates a positive WRITE example before insertion and
-an exact-duplicate negative example after insertion. The latter is a genuine
-zero-marginal-utility operation: the candidate session is already present in
-the selected set. This is necessary because every LoCoMo session is referenced
-by at least one benchmark question, so evidence membership alone has no natural
-WRITE negatives.
+WRITE supervision comes from the reviewed `session_*_write_decisions.jsonl`
+files. The default sample-42 build preserves all 1,130 KEEP records and 35
+natural DROP records, then adds 120 counterfactual DROP records to reach 155:
+40 exact repeats, 40 semantic rewrites, and 40 fused memories that fully cover
+the candidate. Forty existing KEEP records are also changed in place to include
+an older conflicting memory, training the model to retain newer corrections
+without changing the KEEP count. Counterfactual records remain in the training
+partition and carry `counterfactual_type` and `counterfactual_of` metadata.
 
 ### General LoCoMo construction
 

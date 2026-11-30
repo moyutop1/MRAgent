@@ -1,0 +1,2715 @@
+{
+  "sample_id": "conv-42",
+  "rewrite_sessions": 29,
+  "decision_sessions": 29,
+  "missing_decision_sessions": [],
+  "structure_errors": [],
+  "decision_errors": [],
+  "question_count": 199,
+  "questions_with_missing_evidence": [],
+  "questions_with_invalid_evidence": [
+    {
+      "qa_index": 59,
+      "category": 1,
+      "question": "What things has Nate reccomended to Joanna?",
+      "answer": "A pet,\"The Lord of the Rings\" movies,a dragon book series,coconut flavoring,\"Project Hail Mary\" book,Xenoblade Chronicles, dairy-free margarine, coconut oil",
+      "evidence": [
+        "D10:11",
+        "D10:19",
+        "D19:17",
+        "D27:23",
+        "D2:14",
+        "D9:12",
+        "D9:14"
+      ],
+      "invalid_evidence": [
+        "D10:19"
+      ],
+      "covered_evidence": [
+        "D10:11",
+        "D19:17",
+        "D27:23",
+        "D2:14",
+        "D9:12",
+        "D9:14"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Thanks! It's dairy-free vanilla with strawberry filling and coconut cream frosting. I gotta say, I really like your coconut reccomendation you gave a while back!",
+        "Sure thing! And since your recommending me a book, I thought I should do the same! I'd really recommend this series. It's got awesome battles and interesting characters.",
+        "Yep! I'm currently playing this awesome fantasy RPG called \"Xeonoblade Chronicles\" and it's been a blast! I highly reccomend it if you've never played it before. ",
+        "Thanks! The turtles might be small, but both sure have big personalities. I really reccomend having something like these little guys for times of stress.",
+        "Yeah, for sure! This trilogy is one of my faves. The world building, battles, and storytelling always blow me away!",
+        "I love this series. It has adventures, magic, and great characters - it's a must-read!"
+      ],
+      "visual_queries": [
+        "space opera book series",
+        "eternal kingdom game cover art",
+        "lord of the rings trilogy dvd boxset",
+        "fantasy novels dragon cover series"
+      ],
+      "matched_memories": [
+        "Nate says the turtles might be small, but both sure have big personalities.",
+        "Nate really recommends having something like these little guys for times of stress.",
+        "Nate said \"The Lord of the Rings\" movie trilogy is one of his favorites, and its world building, battles, and storytelling always blow him away.",
+        "Nate shared a photo of \"The Lord of the Rings\" trilogy DVD box set.",
+        "Nate said he loves a dragon fantasy book series about dragons that has adventures, magic, and great characters, and called it a must-read.",
+        "Nate shared a photo of fantasy novels with dragon cover art depicting dragons.",
+        "Joanna's cake was dairy-free vanilla with strawberry filling and coconut cream frosting.",
+        "Joanna really liked Nate's coconut recommendation from a while back.",
+        "Nate recommended a book series to Joanna because Joanna recommended a book to him.",
+        "Nate said the book series he recommended has awesome battles and interesting characters.",
+        "Nate shared a photo of a poster of a man falling off a cliff when recommending the book series.",
+        "Nate said he is currently playing a fantasy RPG called \"Xenoblade Chronicles\" and that it has been a blast.",
+        "Nate highly recommends \"Xenoblade Chronicles\" if Joanna has never played it before.",
+        "Nate shared a photo of Nintendo Switch game cases for Xenoblade and Xenoblade 2.",
+        "Nate has owned a turtle and a turtleling for 3 years, and he values them as calming companions during stressful or important moments, recommending small pets like them for stress relief.",
+        "Nate has owned a turtle and a turtleling for 3 years, and he values them as calming companions during stressful or important moments, recommending small pets like them for stress relief.",
+        "Nate's creative passions are fueled by fantasy and sci-fi, with a particular love for \"The Lord of the Rings\" movie trilogy and a dragon fantasy book series about dragons known for adventures, magic, and great characters.",
+        "Nate's creative passions are fueled by fantasy and sci-fi, with a particular love for \"The Lord of the Rings\" movie trilogy and a dragon fantasy book series about dragons known for adventures, magic, and great characters.",
+        "Joanna is passionate about cooking and baking as creative outlets, particularly experimenting with dairy-free desserts. She recently made a dairy-free vanilla cake with strawberry filling and coconut cream frosting, which Nate praised as looking great and showing her talent. Joanna finds it a rewarding challenge to make dairy-free desserts just as delicious as regular ones and values seeing others enjoy her creations.",
+        "Nate and Joanna exchanged book recommendations: Joanna recommended the fantasy series \"A Court of Thorns and Roses\" for relaxation, while Nate recommended one of his favorite action-packed series, which Joanna added to her reading list.",
+        "Nate and Joanna exchanged book recommendations: Joanna recommended the fantasy series \"A Court of Thorns and Roses\" for relaxation, while Nate recommended one of his favorite action-packed series, which Joanna added to her reading list.",
+        "Nate and Joanna exchanged book recommendations: Joanna recommended the fantasy series \"A Court of Thorns and Roses\" for relaxation, while Nate recommended one of his favorite action-packed series, which Joanna added to her reading list.",
+        "Nate is currently enjoying the Nintendo Switch Japanese fantasy RPG Xenoblade Chronicles, which he started playing because he is a big Nintendo fan and his friends recommended it; he highly recommends the game to Joanna.",
+        "Nate is currently enjoying the Nintendo Switch Japanese fantasy RPG Xenoblade Chronicles, which he started playing because he is a big Nintendo fan and his friends recommended it; he highly recommends the game to Joanna."
+      ],
+      "answer_token_coverage": 0.5556,
+      "missing_answer_tokens": [
+        "flavoring",
+        "hail",
+        "margarine",
+        "mary",
+        "movies",
+        "oil",
+        "pet",
+        "project"
+      ],
+      "global_answer_token_coverage": 0.8333,
+      "globally_missing_answer_tokens": [
+        "flavoring",
+        "hail",
+        "mary"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 89,
+      "category": 4,
+      "question": "What is one of Joanna's favorite movies?",
+      "answer": "\"Eternal Sunshineof the Spotless Mind\"",
+      "evidence": [
+        "D",
+        "D1:18",
+        "D1:20"
+      ],
+      "invalid_evidence": [
+        "D"
+      ],
+      "covered_evidence": [
+        "D1:18",
+        "D1:20"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Yep, that movie is awesome. I first watched it around 3 years ago. I even went out and got a physical copy!",
+        "A few times. It's one of my favorites! I really like the idea and the acting."
+      ],
+      "visual_queries": [
+        "eternal sunshine of spotless mind dvd cover"
+      ],
+      "matched_memories": [
+        "Joanna said \"Eternal Sunshine of the Spotless Mind\" is awesome, that she first watched it around 3 years ago, and that she went out and got a physical copy.",
+        "Joanna shared a photo of her \"Eternal Sunshine of the Spotless Mind\" DVD.",
+        "Joanna said she has seen \"Eternal Sunshine of the Spotless Mind\" a few times, that it is one of her favorites, and that she really likes the idea and the acting.",
+        "Joanna recommended her favorite romantic drama, \"Eternal Sunshine of the Spotless Mind,\" to Nate, sharing its poster and a photo of her physical DVD copy; she first watched it about 3 years ago and has seen it a few times, while Nate said he loves classics and will check it out.",
+        "Joanna recommended her favorite romantic drama, \"Eternal Sunshine of the Spotless Mind,\" to Nate, sharing its poster and a photo of her physical DVD copy; she first watched it about 3 years ago and has seen it a few times, while Nate said he loves classics and will check it out.",
+        "Joanna recommended her favorite romantic drama, \"Eternal Sunshine of the Spotless Mind,\" to Nate, sharing its poster and a photo of her physical DVD copy; she first watched it about 3 years ago and has seen it a few times, while Nate said he loves classics and will check it out."
+      ],
+      "answer_token_coverage": 0.75,
+      "missing_answer_tokens": [
+        "sunshineof"
+      ],
+      "global_answer_token_coverage": 0.75,
+      "globally_missing_answer_tokens": [
+        "sunshineof"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    }
+  ],
+  "visual_detail_losses": [],
+  "dropped_gold_detail_candidates": [],
+  "low_answer_detail_coverage": [
+    {
+      "qa_index": 3,
+      "category": 2,
+      "question": "When did Joanna first watch \"Eternal Sunshine of the Spotless Mind?",
+      "answer": "2019",
+      "evidence": [
+        "D1:18"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D1:18"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Yep, that movie is awesome. I first watched it around 3 years ago. I even went out and got a physical copy!"
+      ],
+      "visual_queries": [
+        "eternal sunshine of spotless mind dvd cover"
+      ],
+      "matched_memories": [
+        "Joanna said \"Eternal Sunshine of the Spotless Mind\" is awesome, that she first watched it around 3 years ago, and that she went out and got a physical copy.",
+        "Joanna shared a photo of her \"Eternal Sunshine of the Spotless Mind\" DVD.",
+        "Joanna recommended her favorite romantic drama, \"Eternal Sunshine of the Spotless Mind,\" to Nate, sharing its poster and a photo of her physical DVD copy; she first watched it about 3 years ago and has seen it a few times, while Nate said he loves classics and will check it out.",
+        "Joanna recommended her favorite romantic drama, \"Eternal Sunshine of the Spotless Mind,\" to Nate, sharing its poster and a photo of her physical DVD copy; she first watched it about 3 years ago and has seen it a few times, while Nate said he loves classics and will check it out."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "2019"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "2019"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 5,
+      "category": 3,
+      "question": "What pets wouldn't cause any discomfort to Joanna?",
+      "answer": "Hairless cats or pigs,since they don't have fur, which is one of the main causes of Joanna's allergy.",
+      "evidence": [
+        "D2:23"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D2:23"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I'm allergic to most reptiles and animals with fur. It can be a bit of a drag, but I find other ways to be happy."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna is allergic to most reptiles and animals with fur.",
+        "Joanna says her allergies can be a bit of a drag, but she finds other ways to be happy.",
+        "Joanna has severe pet allergies to most reptiles and furry animals, causing facial puffiness and itching, so she avoids them and instead finds happiness through writing and spending time with friends.",
+        "Joanna has severe pet allergies to most reptiles and furry animals, causing facial puffiness and itching, so she avoids them and instead finds happiness through writing and spending time with friends."
+      ],
+      "answer_token_coverage": 0.1,
+      "missing_answer_tokens": [
+        "allergy",
+        "cats",
+        "causes",
+        "don",
+        "hairless",
+        "main",
+        "one",
+        "pigs",
+        "since"
+      ],
+      "global_answer_token_coverage": 0.7,
+      "globally_missing_answer_tokens": [
+        "causes",
+        "hairless",
+        "pigs"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 6,
+      "category": 1,
+      "question": "What are Joanna's hobbies?",
+      "answer": "Writing, watchingmovies, exploringnature, hanging withfriends.",
+      "evidence": [
+        "D1:10",
+        "D2:25"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D1:10",
+        "D2:25"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Yeah! Besides writing, I also enjoy reading, watching movies, and exploring nature. Anything else you enjoy doing, Nate?",
+        "Writing and hanging with friends! That way I can express myself through stories, or just have a good time with people."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna enjoys reading, watching movies, and exploring nature besides writing.",
+        "Nate's main hobbies are playing video games and watching movies.",
+        "Joanna says writing and hanging with friends bring her joy.",
+        "Joanna says writing allows her to express herself through stories.",
+        "Joanna says hanging with friends allows her to have a good time with people.",
+        "Nate and Joanna discovered they share an interest in watching movies, though their preferred genres differ: Nate enjoys action and sci-fi, while Joanna prefers dramas and romcoms.",
+        "Nate and Joanna discovered they share an interest in watching movies, though their preferred genres differ: Nate enjoys action and sci-fi, while Joanna prefers dramas and romcoms.",
+        "Joanna identifies writing as a core passion and primary source of joy, using it to express her feelings, create imaginative worlds and characters, and cope with anxiety; she is committed to continuing it and cannot imagine life without it, while also valuing time with friends.",
+        "Joanna identifies writing as a core passion and primary source of joy, using it to express her feelings, create imaginative worlds and characters, and cope with anxiety; she is committed to continuing it and cannot imagine life without it, while also valuing time with friends.",
+        "Joanna identifies writing as a core passion and primary source of joy, using it to express her feelings, create imaginative worlds and characters, and cope with anxiety; she is committed to continuing it and cannot imagine life without it, while also valuing time with friends."
+      ],
+      "answer_token_coverage": 0.4,
+      "missing_answer_tokens": [
+        "exploringnature",
+        "watchingmovies",
+        "withfriends"
+      ],
+      "global_answer_token_coverage": 0.4,
+      "globally_missing_answer_tokens": [
+        "exploringnature",
+        "watchingmovies",
+        "withfriends"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 9,
+      "category": 2,
+      "question": "When did Nate get his first two turtles?",
+      "answer": "2019",
+      "evidence": [
+        "D2:12"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D2:12"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I've had them for 3 years now and they bring me tons of joy!"
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Nate has had the turtle and turtleling for 3 years and they bring him tons of joy.",
+        "Nate has owned a turtle and a turtleling for 3 years, and he values them as calming companions during stressful or important moments, recommending small pets like them for stress relief."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "2019"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "2019"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 13,
+      "category": 3,
+      "question": "What underlying condition might Joanna have based on her allergies?",
+      "answer": "asthma",
+      "evidence": [
+        "D2:23",
+        "D5:11"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D2:23",
+        "D5:11"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I'm allergic to most reptiles and animals with fur. It can be a bit of a drag, but I find other ways to be happy.",
+        "I wish I wasn't allergic! I would get two turtles today if I could! I found out recently I'm allergic to cockroaches as well, so who knows if I'll ever get a pet."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna is allergic to most reptiles and animals with fur.",
+        "Joanna says her allergies can be a bit of a drag, but she finds other ways to be happy.",
+        "Joanna is allergic and would get two turtles 18 March 2022 if she could.",
+        "Joanna found out recently that she is allergic to cockroaches as well.",
+        "Joanna is unsure if she will ever get a pet because of her allergies.",
+        "Joanna wishes she wasn't allergic and would get two turtles 18 March 2022 if she could.",
+        "Joanna has severe pet allergies to most reptiles and furry animals, causing facial puffiness and itching, so she avoids them and instead finds happiness through writing and spending time with friends.",
+        "Joanna has severe pet allergies to most reptiles and furry animals, causing facial puffiness and itching, so she avoids them and instead finds happiness through writing and spending time with friends.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "asthma"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "asthma"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 20,
+      "category": 1,
+      "question": "How many times has Joanna found new hiking trails?",
+      "answer": "twice",
+      "evidence": [
+        "D11:3",
+        "D8:4"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D11:3",
+        "D8:4"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I went hiking and found some more amazing trails in my town. It was such an awesome experience! I think I am an expert hiker now.",
+        "It really is! On a different note, I found an awesome hiking trail in my hometown yesterday! It was gorgeous. Nature is so inspiring, and it's a great way to reset. Do you know of any good hiking spots?"
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna found an awesome hiking trail in her hometown 16 April 2022.",
+        "Joanna thinks the hiking trail she found in her hometown 16 April 2022 was gorgeous.",
+        "Joanna finds nature inspiring and considers it a great way to reset.",
+        "Joanna asked Nate if he knows of any good hiking spots.",
+        "Nate is not really into hiking.",
+        "Nate is curious to see what the hiking trail Joanna found looks like.",
+        "Nate heard there is a nice trail just north of where he lives.",
+        "Joanna went hiking and found more amazing trails in her town.",
+        "Joanna said the hiking experience was awesome and that she thinks she is an expert hiker now.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "Joanna recently went hiking in her town and discovered new trails, including the peaceful Whispering Falls, where she took a waterfall photo. She now considers herself an expert hiker and says hiking has opened up a new world for her, making her feel like a different person. The experience left her calm, present, and creatively inspired, especially toward writing a drama or movie.",
+        "Joanna recently went hiking in her town and discovered new trails, including the peaceful Whispering Falls, where she took a waterfall photo. She now considers herself an expert hiker and says hiking has opened up a new world for her, making her feel like a different person. The experience left her calm, present, and creatively inspired, especially toward writing a drama or movie."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "twice"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "twice"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 21,
+      "category": 2,
+      "question": "When did Nate adopt Max?",
+      "answer": "May 2022",
+      "evidence": [
+        "D12:3"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D12:3"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Way to go! I just got a new addition to the family, this is Max!"
+      ],
+      "visual_queries": [
+        "cute dog max"
+      ],
+      "matched_memories": [
+        "Nate got a new addition to his family, a dog named Max.",
+        "Nate shared a photo of Max, a dog laying on a couch in a living room.",
+        "Nate recently adopted an energetic dog named Max, who is bringing him joy and keeping his other pets active; Joanna responded positively to the news and shared a photo of Max.",
+        "Nate recently adopted an energetic dog named Max, who is bringing him joy and keeping his other pets active; Joanna responded positively to the news and shared a photo of Max."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "2022",
+        "may"
+      ],
+      "global_answer_token_coverage": 1.0,
+      "globally_missing_answer_tokens": [],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 23,
+      "category": 2,
+      "question": "When did Joanna start writing her third screenplay?",
+      "answer": "May 2022",
+      "evidence": [
+        "D12:13",
+        "D12:14"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D12:13",
+        "D12:14"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Wow, that looks great Joanna! Is that your third one?",
+        "Yep! I chose to write about this because it's really personal. It's about loss, identity, and connection. It's a story I've had for ages but just got the guts to write it. It was hard, but I'm so proud of it."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna confirmed that the work she shared is her third one.",
+        "Joanna chose to write about this third work because it is really personal.",
+        "Joanna's third work is about loss, identity, and connection.",
+        "Joanna had the story for ages but just got the guts to write it.",
+        "Joanna found writing the story hard but is very proud of it.",
+        "Joanna completed her third creative writing project, a deeply personal story about loss, identity, and connection that she had long wanted to write but only recently found the courage to tackle; she found the process difficult but is very proud of the result.",
+        "Joanna completed her third creative writing project, a deeply personal story about loss, identity, and connection that she had long wanted to write but only recently found the courage to tackle; she found the process difficult but is very proud of the result.",
+        "Joanna completed her third creative writing project, a deeply personal story about loss, identity, and connection that she had long wanted to write but only recently found the courage to tackle; she found the process difficult but is very proud of the result.",
+        "Joanna completed her third creative writing project, a deeply personal story about loss, identity, and connection that she had long wanted to write but only recently found the courage to tackle; she found the process difficult but is very proud of the result.",
+        "Joanna completed her third creative writing project, a deeply personal story about loss, identity, and connection that she had long wanted to write but only recently found the courage to tackle; she found the process difficult but is very proud of the result."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "2022",
+        "may"
+      ],
+      "global_answer_token_coverage": 1.0,
+      "globally_missing_answer_tokens": [],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 25,
+      "category": 2,
+      "question": "When is Nate hosting a gaming party?",
+      "answer": "The weekend after 3June, 2022.",
+      "evidence": [
+        "D14:20"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D14:20"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Sounds great! Have fun with that. I'm organizing a gaming party two weekends later - it'll be hectic but fun!"
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Nate is organizing a gaming party two weekends later.",
+        "Nate thinks the gaming party will be hectic but fun.",
+        "Nate is planning a gaming party two weekends from now, which he expects to be hectic but fun. He intends to invite his tournament friends along with old friends and teammates from other tournaments, and he is preparing custom controller decorations for all attendees.",
+        "Nate is planning a gaming party two weekends from now, which he expects to be hectic but fun. He intends to invite his tournament friends along with old friends and teammates from other tournaments, and he is preparing custom controller decorations for all attendees."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "2022",
+        "3june",
+        "after",
+        "weekend"
+      ],
+      "global_answer_token_coverage": 0.75,
+      "globally_missing_answer_tokens": [
+        "3june"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 26,
+      "category": 2,
+      "question": "When did Joanna hike with her buddies?",
+      "answer": "The weekend after 3June, 2022.",
+      "evidence": [
+        "D14:19"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D14:19"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Yep, I'm hiking with some buddies this weekend. We're checking out a new trail with a rad waterfall. Can't wait! Do you have any fun plans?"
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna is hiking with some buddies this weekend.",
+        "Joanna and her buddies are checking out a new trail with a rad waterfall this weekend.",
+        "Joanna can't wait for the weekend hike.",
+        "Nate is organizing a gaming party two weekends later.",
+        "Nate thinks the gaming party will be hectic but fun.",
+        "Joanna asked Nate if he had any fun plans.",
+        "Joanna has weekend plans to hike a new trail featuring a waterfall with her buddies and is excited about it.",
+        "Joanna has weekend plans to hike a new trail featuring a waterfall with her buddies and is excited about it.",
+        "Joanna has weekend plans to hike a new trail featuring a waterfall with her buddies and is excited about it.",
+        "Nate is planning a gaming party two weekends from now, which he expects to be hectic but fun. He intends to invite his tournament friends along with old friends and teammates from other tournaments, and he is preparing custom controller decorations for all attendees.",
+        "Nate is planning a gaming party two weekends from now, which he expects to be hectic but fun. He intends to invite his tournament friends along with old friends and teammates from other tournaments, and he is preparing custom controller decorations for all attendees."
+      ],
+      "answer_token_coverage": 0.25,
+      "missing_answer_tokens": [
+        "2022",
+        "3june",
+        "after"
+      ],
+      "global_answer_token_coverage": 0.75,
+      "globally_missing_answer_tokens": [
+        "3june"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 30,
+      "category": 2,
+      "question": "When is Joanna going to make Nate's ice cream for her family?",
+      "answer": "The weekend of 24June, 2022.",
+      "evidence": [
+        "D16:11"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D16:11"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Awesome! I'm going to make it for my family this weekend - can't wait!"
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna planned to make the recipe for her family this weekend.",
+        "Nate shared vegan ice cream he made with his vegan diet group, and Joanna requested the recipe, planning to make it for her family that weekend; Nate agreed to provide it and asked to be updated on how it went."
+      ],
+      "answer_token_coverage": 0.3333,
+      "missing_answer_tokens": [
+        "2022",
+        "24june"
+      ],
+      "global_answer_token_coverage": 0.6667,
+      "globally_missing_answer_tokens": [
+        "24june"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 32,
+      "category": 2,
+      "question": "When did Nate win his fourth video game tournament?",
+      "answer": "The Friday before 10July, 2022.",
+      "evidence": [
+        "D17:1"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D17:1"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Hey Joanna, check this out! I won my fourth video game tournament on Friday! It was awesome competing and showing off my skills - and the victory was indescribable. I'm really proud that I can make money doing what I love. This one was online!"
+      ],
+      "visual_queries": [
+        "video game tournament trophy game screenshot"
+      ],
+      "matched_memories": [
+        "Nate won his fourth video game tournament on Friday.",
+        "Nate's fourth video game tournament victory was online.",
+        "Nate felt the victory was indescribable and is proud that he can make money doing what he loves.",
+        "Nate shared a photo of a television screen showing a trophy.",
+        "Nate felt awesome competing and showing off his skills in the video game tournament.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves."
+      ],
+      "answer_token_coverage": 0.25,
+      "missing_answer_tokens": [
+        "10july",
+        "2022",
+        "before"
+      ],
+      "global_answer_token_coverage": 0.75,
+      "globally_missing_answer_tokens": [
+        "10july"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 36,
+      "category": 2,
+      "question": "When did Nate take time off to chill with his pets?",
+      "answer": "The weekend of 22August, 2022.",
+      "evidence": [
+        "D19:9"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D19:9"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I'm taking some time off this weekend to chill with my pets. Anything cool happening with you?"
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Nate is taking some time off this weekend to chill with his pets.",
+        "Nate asked Joanna if anything cool was happening with her.",
+        "Joanna is relaxing and recharging this weekend with a long walk and some reading.",
+        "Joanna said it is a good break.",
+        "Nate and Joanna both planned relaxing weekends and agreed on the importance of taking breaks and finding balance for mental health, creativity, and happiness.",
+        "Nate and Joanna both planned relaxing weekends and agreed on the importance of taking breaks and finding balance for mental health, creativity, and happiness.",
+        "Nate and Joanna both planned relaxing weekends and agreed on the importance of taking breaks and finding balance for mental health, creativity, and happiness."
+      ],
+      "answer_token_coverage": 0.3333,
+      "missing_answer_tokens": [
+        "2022",
+        "22august"
+      ],
+      "global_answer_token_coverage": 0.6667,
+      "globally_missing_answer_tokens": [
+        "22august"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 44,
+      "category": 2,
+      "question": "How long did it take for Joanna to finish writing her book?",
+      "answer": "four months",
+      "evidence": [
+        "D17:14",
+        "D22:9"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D17:14",
+        "D22:9"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I will! I actually started on a book recently since my movie did well!",
+        "I'm so glad you enjoyed it! I recommended it to you a while back. I watched it too and it really spoke to me. Themes like sisterhood, love, and chasing dreams were explored so well. By the way, I finished up my writing for my book last week. Put in a ton of late nights and edits but finally got it done. I'm so proud of it! Can't wait to see what happens next."
+      ],
+      "visual_queries": [
+        "notebook writing talent dreams"
+      ],
+      "matched_memories": [
+        "Joanna said she actually started on a book recently since her movie did well.",
+        "Joanna shared a photo of a person holding a notebook with a handwritten page.",
+        "Joanna recommended a movie to Nate a while back, and she watched it too; the movie really spoke to her.",
+        "Joanna felt the movie explored themes like sisterhood, love, and chasing dreams very well.",
+        "Joanna finished writing her book the week before 6 October 2022 after putting in many late nights and edits.",
+        "Joanna is very proud of finishing her book and cannot wait to see what happens next.",
+        "Joanna has started writing a book following the success of her movie. The story is deep and emotional, exploring themes of loss, redemption, and forgiveness. She is excited about the project and considering publishing it, which would be her first published book.",
+        "Joanna and Nate discussed the movie \"Little Women,\" which Joanna had previously recommended and both watched. Nate found the acting awesome, the story captivating, and recommended it as a good movie; Joanna felt it spoke to her through its exploration of sisterhood, love, and chasing dreams.",
+        "Joanna and Nate discussed the movie \"Little Women,\" which Joanna had previously recommended and both watched. Nate found the acting awesome, the story captivating, and recommended it as a good movie; Joanna felt it spoke to her through its exploration of sisterhood, love, and chasing dreams.",
+        "Joanna completed writing her book the week before 6 October 2022 after significant effort and late nights, and she is proud of the accomplishment. Nate congratulated her, acknowledged the effort involved, and expressed confidence the book will be great. Joanna thanked Nate, valued his support throughout the process, and drew a parallel between her dedication and his recent tournament win, noting that hard work pays off.",
+        "Joanna completed writing her book the week before 6 October 2022 after significant effort and late nights, and she is proud of the accomplishment. Nate congratulated her, acknowledged the effort involved, and expressed confidence the book will be great. Joanna thanked Nate, valued his support throughout the process, and drew a parallel between her dedication and his recent tournament win, noting that hard work pays off."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "four",
+        "months"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "four",
+        "months"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 45,
+      "category": 2,
+      "question": "When did Nate win a lot of money in a video game tournament?",
+      "answer": "September 2022",
+      "evidence": [
+        "D22:2"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D22:2"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Hey Joanna! That tart looks yummy! Lately, I've been doing great - I won a really big video game tournament last week and it was awesome! I still can't believe I made so much money from it."
+      ],
+      "visual_queries": [
+        "video game tournament trophy cash prize"
+      ],
+      "matched_memories": [
+        "Nate won a really big video game tournament last week.",
+        "Nate made a lot of money from winning the video game tournament.",
+        "Nate shared a photo of a trophy and a Nintendo GameCube controller on a table.",
+        "Nate said the tart Joanna shared looks yummy.",
+        "Nate won a really big video game tournament last week and it was awesome.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "2022",
+        "september"
+      ],
+      "global_answer_token_coverage": 1.0,
+      "globally_missing_answer_tokens": [],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 50,
+      "category": 1,
+      "question": "How many times has Joanna's scripts been rejected?",
+      "answer": "Twice",
+      "evidence": [
+        "D14:1",
+        "D24:12"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D14:1",
+        "D24:12"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Nate, after finishing my screenplay I got a rejection letter from a major company. It really bummed me out.",
+        "Well, I had a bit of a setback recently - another rejection from a production company."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna finished her screenplay and received a rejection letter from a major company.",
+        "The rejection letter from the major company really bummed Joanna out.",
+        "Joanna recently had a setback: another rejection from a production company.",
+        "Joanna finished her screenplay but received a generic rejection letter from a major company, which left her feeling bummed and disheartened by the lack of feedback.",
+        "Joanna finished her screenplay but received a generic rejection letter from a major company, which left her feeling bummed and disheartened by the lack of feedback.",
+        "Joanna recently faced another rejection from a production company, which Nate suspects is the one she submitted to a film contest. Nate encouraged her, saying rejections do not define her and to keep pursuing the perfect opportunity. Joanna acknowledged the setback was hard but resolved to keep grinding, pushing forward, and believing in herself. Nate expressed respect for her resilience and reminded her that people are cheering her on from the sidelines."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "twice"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "twice"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 52,
+      "category": 1,
+      "question": "When did Nate get Tilly for Joanna?",
+      "answer": "25 May, 2022",
+      "evidence": [
+        "D13:9",
+        "D24:2"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D13:9",
+        "D24:2"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Yep, Joanna. It's great! Looky here, I got this new pup for you!",
+        "Hey Nate! I have been revising and perfecting the recipe I made for my family and it turned out really tasty. What's been happening with you?"
+      ],
+      "visual_queries": [
+        "dog cozy blanket toy"
+      ],
+      "matched_memories": [
+        "Nate got Joanna a new stuffed toy animal pup and shared a photo of it lying on a bed.",
+        "Joanna has been revising and perfecting the recipe she made for her family, and it turned out really tasty.",
+        "Nate has been getting stressed lately because of his tournament progress and tough competitors.",
+        "Nate's turtles always cheer him up.",
+        "Nate gave Joanna a stuffed toy animal pup as a symbolic gift to remind her of good vibes and small joys; Joanna received it warmly, saying she will cherish it, and both agreed that appreciating such little things helps sustain happiness during tough times.",
+        "Nate is currently focused on competitive video game tournaments, practicing for his next event while feeling stressed by tough competitors and his progress."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "2022",
+        "25",
+        "may"
+      ],
+      "global_answer_token_coverage": 1.0,
+      "globally_missing_answer_tokens": [],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 53,
+      "category": 1,
+      "question": "How many of Joanna's writing have made it to the big screen?",
+      "answer": "two",
+      "evidence": [
+        "D15:1",
+        "D25:2"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D15:1",
+        "D25:2"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Hey Nate! Yesterday was crazy cool - I wrote a few bits for a screenplay that appeared on the big screen yesterday! It was nerve-wracking but so inspiring to see my words come alive!",
+        "Hey Nate! Another movie script that I contributed to was shown on the big screen last Sunday for the first time! It was such a surreal experience to see everything come together. I felt a mix of emotions, but overall, it was a satisfying moment. I've been waiting for this for a long time!"
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna wrote a few bits for a screenplay that appeared on the big screen 4 June 2022 (2022-06-04).",
+        "Joanna found seeing her screenplay words come alive on the big screen nerve-wracking but inspiring.",
+        "Joanna shared a photo of a Spider-Man poster hanging on a wall.",
+        "Joanna contributed to another movie script that was shown on the big screen for the first time the Sunday before 25 October 2022.",
+        "Joanna felt a mix of emotions but overall found the experience satisfying.",
+        "Joanna had been waiting for this movie script screening for a long time.",
+        "Joanna shared a photo of a box of cards with a quote on it.",
+        "On 2022-06-04, Joanna experienced a milestone when screenplay lines she wrote appeared on the big screen; she described it as nerve-wracking but inspiring, and Nate congratulated her on seeing her hard work pay off.",
+        "On 2022-06-04, Joanna experienced a milestone when screenplay lines she wrote appeared on the big screen; she described it as nerve-wracking but inspiring, and Nate congratulated her on seeing her hard work pay off.",
+        "Joanna is an avid superhero fan, with Spider-Man as her long-time favorite due to Peter Parker's relatable struggle between heroism and personal life, though she appreciates all superheroes for their unique stories and powers.",
+        "Joanna shared that a movie script she contributed to was screened for the first time the Sunday before 25 October 2022, marking the third time her work has been shown on the big screen. She described the experience as amazing, surreal, and rewarding, with her favorite part being seeing her characters come alive as if they jumped off the page.",
+        "Joanna shared that a movie script she contributed to was screened for the first time the Sunday before 25 October 2022, marking the third time her work has been shown on the big screen. She described the experience as amazing, surreal, and rewarding, with her favorite part being seeing her characters come alive as if they jumped off the page.",
+        "Joanna shared that a movie script she contributed to was screened for the first time the Sunday before 25 October 2022, marking the third time her work has been shown on the big screen. She described the experience as amazing, surreal, and rewarding, with her favorite part being seeing her characters come alive as if they jumped off the page."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "two"
+      ],
+      "global_answer_token_coverage": 1.0,
+      "globally_missing_answer_tokens": [],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 54,
+      "category": 1,
+      "question": "How many times has Nate taken his turtles on a walk?",
+      "answer": "Twice.",
+      "evidence": [
+        "D25:15",
+        "D5:4"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D25:15",
+        "D5:4"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I was bored today, so I just took my turtles out for a walk.",
+        "It's normal to have doubts, but you've worked hard and put tons of passion into it. Believe in yourself and things will work out. Here, look at this cute pic - walking them always reminds me to enjoy the small stuff!"
+      ],
+      "visual_queries": [
+        "pet turtles",
+        "adorable photo turtles walk grassy area"
+      ],
+      "matched_memories": [
+        "Nate shared a photography of two tortoises laying on the ground in a jungle.",
+        "Nate said walking his pets always reminds him to enjoy the small stuff.",
+        "Nate told Joanna it is normal to have doubts.",
+        "Nate told Joanna to believe in herself and things will work out.",
+        "Nate was bored on 2022-10-25, so he took his turtles out for a walk and shared a photograph of two turtles sitting on a log in a pond.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate is a lifelong turtle enthusiast who owns at least two turtles with distinct personalities (one adventurous, one reserved). He enjoys caring for them—walking them, feeding them a varied diet of vegetables, fruits, and insects, and holding them—and finds their companionship joyful and adorable."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "twice"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "twice"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 60,
+      "category": 1,
+      "question": "What does Joanna do to remember happy memories?",
+      "answer": "Hangs them on a corkboard, writes themin a notebook.",
+      "evidence": [
+        "D15:9",
+        "D27:34"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D15:9",
+        "D27:34"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Here ya go, a pic of my cork board. It's got quotes, photos, and little keepsakes.",
+        "That sounds so sweet, Nate! I started writing some of my favorite memories down."
+      ],
+      "visual_queries": [
+        "cork board quotes photos loved ones mementos",
+        "handwritten memories notebook"
+      ],
+      "matched_memories": [
+        "Joanna shared a photo of her cork board, which has quotes, photos, and little keepsakes.",
+        "Joanna shared a photo of a picture frame with a picture of a family.",
+        "Joanna started writing down some of her favorite memories.",
+        "Joanna shared a photo of a person holding a notebook with a list of things on it.",
+        "Joanna maintains a cork board as her personal inspiration corner, filled with quotes, photos, and keepsakes. A family photo on the board serves as a daily reminder of her family's love and encouragement, which she says means a lot and keeps her going.",
+        "Joanna maintains a cork board as her personal inspiration corner, filled with quotes, photos, and keepsakes. A family photo on the board serves as a daily reminder of her family's love and encouragement, which she says means a lot and keeps her going.",
+        "Joanna and Nate agree to start documenting their favorite memories, including ones they share together, as a way to preserve and appreciate fond moments while continuing to support each other."
+      ],
+      "answer_token_coverage": 0.2,
+      "missing_answer_tokens": [
+        "corkboard",
+        "hangs",
+        "themin",
+        "writes"
+      ],
+      "global_answer_token_coverage": 0.4,
+      "globally_missing_answer_tokens": [
+        "corkboard",
+        "hangs",
+        "themin"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 63,
+      "category": 1,
+      "question": "How many letters has Joanna recieved?",
+      "answer": "Two",
+      "evidence": [
+        "D14:1",
+        "D18:5"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D14:1",
+        "D18:5"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Nate, after finishing my screenplay I got a rejection letter from a major company. It really bummed me out.",
+        "Yep. Last week, someone wrote me a letter after reading an online blog post I made about a hard moment in my life. Their words touched me; they said my story had brought them comfort. It was awesome to realize my words had that kind of power. It reminded me why I love writing."
+      ],
+      "visual_queries": [
+        "handwritten letter impact writing"
+      ],
+      "matched_memories": [
+        "Joanna finished her screenplay and received a rejection letter from a major company.",
+        "The rejection letter from the major company really bummed Joanna out.",
+        "the week before 14 August 2022, someone wrote Joanna a letter after reading an online blog post she made about a hard moment in her life.",
+        "The letter writer told Joanna that her story had brought them comfort.",
+        "Joanna felt touched by the reader's words and thought it was awesome to realize her writing had that kind of power.",
+        "The reader's letter reminded Joanna why she loves writing.",
+        "Joanna shared a photo of a note written to a person on a piece of paper.",
+        "Joanna finished her screenplay but received a generic rejection letter from a major company, which left her feeling bummed and disheartened by the lack of feedback.",
+        "Joanna finished her screenplay but received a generic rejection letter from a major company, which left her feeling bummed and disheartened by the lack of feedback.",
+        "Around the week before 14 August 2022, Joanna received a letter from someone who had read her online blog post about a hard moment in her life; the reader said her story brought them comfort, which touched Joanna, made her feel her words had real power, and reminded her why she loves writing.",
+        "Around the week before 14 August 2022, Joanna received a letter from someone who had read her online blog post about a hard moment in her life; the reader said her story brought them comfort, which touched Joanna, made her feel her words had real power, and reminded her why she loves writing.",
+        "Around the week before 14 August 2022, Joanna received a letter from someone who had read her online blog post about a hard moment in her life; the reader said her story brought them comfort, which touched Joanna, made her feel her words had real power, and reminded her why she loves writing.",
+        "Around the week before 14 August 2022, Joanna received a letter from someone who had read her online blog post about a hard moment in her life; the reader said her story brought them comfort, which touched Joanna, made her feel her words had real power, and reminded her why she loves writing."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "two"
+      ],
+      "global_answer_token_coverage": 1.0,
+      "globally_missing_answer_tokens": [],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 67,
+      "category": 3,
+      "question": "What alternative career might Nate consider after gaming?",
+      "answer": "an animalkeeper at a localzoo and workingwith turtles; as heknows a great dealabout turtles andhow to care for them,and he enjoys it.",
+      "evidence": [
+        "D19:3",
+        "D25:19",
+        "D28:25",
+        "D5:8"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D19:3",
+        "D25:19",
+        "D28:25",
+        "D5:8"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I'm really stoked to see all my hard work paying off! I'm super proud of what I accomplished. On another note, my little dudes got a new tank! Check them out, they're so cute, right?!",
+        "They eat a combination of vegetables, fruits, and insects. They have a varied diet.",
+        "Turtles really bring me joy and peace. They have such an effect on us - best buddies ever! I saw another at a pet store and just hade to get him. The tank is big enough now for three, so I figured why not!",
+        "No, not really. Just keep their area clean, feed them properly, and make sure they get enough light. It's actually kind of fun."
+      ],
+      "visual_queries": [
+        "cute pet turtles tank"
+      ],
+      "matched_memories": [
+        "Nate said taking care of turtles is not really tough; just keep their area clean, feed them properly, and make sure they get enough light.",
+        "Nate finds taking care of turtles kind of fun.",
+        "Nate is really stoked to see all his hard work paying off.",
+        "Nate is super proud of what he accomplished.",
+        "Nate's little dudes got a new tank.",
+        "Nate shared a photo of a fish tank with a fish inside of it.",
+        "Nate thinks his little dudes are cute.",
+        "Joanna said Nate's fish are adorable.",
+        "Joanna can see why Nate enjoys spending time with his fish.",
+        "Joanna said Nate's fish look like they have much more room to swim now.",
+        "Nate's turtles eat a combination of vegetables, fruits, and insects, so they have a varied diet.",
+        "Nate shared a photo of a container of lettuce and other greens.",
+        "Nate said turtles really bring him joy and peace and have such an effect on people, calling them best buddies ever.",
+        "Nate saw another turtle at a pet store and just had to get him.",
+        "Nate said the tank is big enough now for three turtles, so he figured why not get another one.",
+        "Nate shared a photo of a turtle swimming in a tank with a metal bar.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate is a lifelong turtle enthusiast who owns at least two turtles with distinct personalities (one adventurous, one reserved). He enjoys caring for them—walking them, feeding them a varied diet of vegetables, fruits, and insects, and holding them—and finds their companionship joyful and adorable.",
+        "Nate expanded his pet turtle collection to three, finding joy and peace in caring for them and considering them his best buddies.",
+        "Nate expanded his pet turtle collection to three, finding joy and peace in caring for them and considering them his best buddies.",
+        "Nate expanded his pet turtle collection to three, finding joy and peace in caring for them and considering them his best buddies.",
+        "Nate expanded his pet turtle collection to three, finding joy and peace in caring for them and considering them his best buddies."
+      ],
+      "answer_token_coverage": 0.3,
+      "missing_answer_tokens": [
+        "andhow",
+        "animalkeeper",
+        "dealabout",
+        "great",
+        "heknows",
+        "localzoo",
+        "workingwith"
+      ],
+      "global_answer_token_coverage": 0.4,
+      "globally_missing_answer_tokens": [
+        "andhow",
+        "animalkeeper",
+        "dealabout",
+        "heknows",
+        "localzoo",
+        "workingwith"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 69,
+      "category": 3,
+      "question": "How many hikes has Joanna been on?",
+      "answer": "Four",
+      "evidence": [
+        "D11:5",
+        "D14:21",
+        "D28:22",
+        "D7:6"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D11:5",
+        "D14:21",
+        "D28:22",
+        "D7:6"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Yeah, I did! Loved this spot on the hike. The rush of the water was so soothing.",
+        "Oh? Are you going to invite your tournament friends?",
+        "Thanks, Nate! I took that pic on a hike last summer near Fort Wayne. The sunset and the surrounding beauty were just incredible. It was an awesome reminder of nature's beauty.",
+        "That's amazing, Nate! Your boldness really inspired me. It reminded me of this gorgeous sunset I saw while hiking the other day. It made me realize the importance of showing the world who we are."
+      ],
+      "visual_queries": [
+        "waterfall lush greenery",
+        "sunset hike pink blue bold"
+      ],
+      "matched_memories": [
+        "Joanna saw a gorgeous sunset while hiking the other day.",
+        "Joanna shared a photo of a street with a stop sign and a cloudy sky.",
+        "The sunset reminded Joanna of the importance of showing the world who we are.",
+        "Joanna says Nate's boldness inspired her.",
+        "Joanna took photos during the hike and loved a spot where the rush of the water was soothing.",
+        "Joanna shared a photo of a waterfall with a dark sky in the background.",
+        "Joanna asked Nate if he was going to invite his tournament friends to his party.",
+        "Nate said he would definitely invite his tournament friends and some old friends and teammates from other tournaments to his party.",
+        "Joanna took the sunset photo on a hike last summer near Fort Wayne.",
+        "Joanna said the sunset and surrounding beauty were incredible and an awesome reminder of nature's beauty.",
+        "Joanna recently went on a hike where she saw a gorgeous sunset that inspired her to embrace showing the world who she is; she shared a photo from the outing and mentioned she had a great time, while Nate expressed admiration and a bit of jealousy about the experience.",
+        "Joanna recently went on a hike where she saw a gorgeous sunset that inspired her to embrace showing the world who she is; she shared a photo from the outing and mentioned she had a great time, while Nate expressed admiration and a bit of jealousy about the experience.",
+        "Joanna recently went on a hike where she saw a gorgeous sunset that inspired her to embrace showing the world who she is; she shared a photo from the outing and mentioned she had a great time, while Nate expressed admiration and a bit of jealousy about the experience.",
+        "Joanna recently went hiking in her town and discovered new trails, including the peaceful Whispering Falls, where she took a waterfall photo. She now considers herself an expert hiker and says hiking has opened up a new world for her, making her feel like a different person. The experience left her calm, present, and creatively inspired, especially toward writing a drama or movie.",
+        "Joanna recently went hiking in her town and discovered new trails, including the peaceful Whispering Falls, where she took a waterfall photo. She now considers herself an expert hiker and says hiking has opened up a new world for her, making her feel like a different person. The experience left her calm, present, and creatively inspired, especially toward writing a drama or movie.",
+        "Nate is planning a gaming party two weekends from now, which he expects to be hectic but fun. He intends to invite his tournament friends along with old friends and teammates from other tournaments, and he is preparing custom controller decorations for all attendees.",
+        "Joanna shared a sunset photo she took during a hike near Fort Wayne last summer, describing it as a reminder of nature's beauty; Nate responded that such moments stay with a person.",
+        "Joanna shared a sunset photo she took during a hike near Fort Wayne last summer, describing it as a reminder of nature's beauty; Nate responded that such moments stay with a person."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "four"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "four"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 71,
+      "category": 1,
+      "question": "What activities does Nate do with his turtles?",
+      "answer": "takes them onwalks, holds them,feeds themstrawberries, givesthem baths.",
+      "evidence": [
+        "D25:21",
+        "D25:23",
+        "D28:31"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D25:21",
+        "D25:23",
+        "D28:31"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I love seeing them eat fruit - they get so hyped and it's so cute!",
+        "Yeah, it's adorable! Watching them enjoy their favorite snacks is so fun. I also like holding them.",
+        "Sounds good. Well I'll make sure I give the turtles a bath before you get here so they're ready to play."
+      ],
+      "visual_queries": [
+        "turtles eating strawberries",
+        "turtles joy holding"
+      ],
+      "matched_memories": [
+        "Nate loves seeing his turtles eat fruit because they get so hyped and it is so cute.",
+        "Nate shared a photograph of a group of strawberries and a turtle on a table.",
+        "Nate said it is adorable watching his turtles enjoy their favorite snacks and that he likes holding them.",
+        "Nate shared a photo of a person holding a small turtle in their hand.",
+        "Nate said he will make sure he gives the turtles a bath before Joanna gets there so they are ready to play.",
+        "Nate is a lifelong turtle enthusiast who owns at least two turtles with distinct personalities (one adventurous, one reserved). He enjoys caring for them—walking them, feeding them a varied diet of vegetables, fruits, and insects, and holding them—and finds their companionship joyful and adorable.",
+        "Nate is a lifelong turtle enthusiast who owns at least two turtles with distinct personalities (one adventurous, one reserved). He enjoys caring for them—walking them, feeding them a varied diet of vegetables, fruits, and insects, and holding them—and finds their companionship joyful and adorable.",
+        "Nate and Joanna made plans to hang out soon, with Joanna coming over to watch Nate's turtles from a distance due to her allergy; they agreed to either watch one of Joanna's movies or go to the park, and Nate said he would bathe the turtles beforehand."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "baths",
+        "feeds",
+        "givesthem",
+        "holds",
+        "onwalks",
+        "takes",
+        "themstrawberries"
+      ],
+      "global_answer_token_coverage": 0.2857,
+      "globally_missing_answer_tokens": [
+        "baths",
+        "feeds",
+        "givesthem",
+        "onwalks",
+        "themstrawberries"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 74,
+      "category": 3,
+      "question": "What state did Joanna visit in summer 2021?",
+      "answer": "Indiana",
+      "evidence": [
+        "D28:22"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D28:22"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Thanks, Nate! I took that pic on a hike last summer near Fort Wayne. The sunset and the surrounding beauty were just incredible. It was an awesome reminder of nature's beauty."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna took the sunset photo on a hike last summer near Fort Wayne.",
+        "Joanna said the sunset and surrounding beauty were incredible and an awesome reminder of nature's beauty.",
+        "Joanna shared a sunset photo she took during a hike near Fort Wayne last summer, describing it as a reminder of nature's beauty; Nate responded that such moments stay with a person.",
+        "Joanna shared a sunset photo she took during a hike near Fort Wayne last summer, describing it as a reminder of nature's beauty; Nate responded that such moments stay with a person."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "indiana"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "indiana"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 79,
+      "category": 1,
+      "question": "How many video game tournaments has Nate participated in?",
+      "answer": "nine",
+      "evidence": [
+        "D10:4",
+        "D14:8",
+        "D17:1",
+        "D19:1",
+        "D1:3",
+        "D20:1",
+        "D22:2",
+        "D27:1",
+        "D6:7"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D10:4",
+        "D14:8",
+        "D17:1",
+        "D19:1",
+        "D1:3",
+        "D20:1",
+        "D22:2",
+        "D27:1",
+        "D6:7"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Gaming has been my focus - practicing a lot and even winning a few tournaments. Last week I won my second tournament!",
+        "I've been doing great - I just won another regional video game tournament last week! It was so cool, plus I met some new people. Connecting with fellow gamers is always awesome.",
+        "Hey Joanna, check this out! I won my fourth video game tournament on Friday! It was awesome competing and showing off my skills - and the victory was indescribable. I'm really proud that I can make money doing what I love. This one was online!",
+        "Woah Joanna, I won an international tournament yesterday! It was wild. Gaming has brought me so much success and now I'm able to make a living at something I'm passionate about - I'm loving it.",
+        "Hey Joanna! That's cool! I won my first video game tournament last week - so exciting!",
+        "Hey Joanna! Long time no talk. So much has happened. Look how cute they are! Hanging with them has been a big help, especially recently. Speaking of which, I just had a letdown in a video game tourney - I didn't do too great, even though I tried. It was a setback, but I'm trying to stay positive.",
+        "Hey Joanna! That tart looks yummy! Lately, I've been doing great - I won a really big video game tournament last week and it was awesome! I still can't believe I made so much money from it.",
+        "Hey Joanna! Hope you’re doing alright. Crazy thing happened - I was in the final of a big Valorant tournament last Saturday, and I won! It was the best feeling to see my name as the champion. Tournaments really bring out strong emotions in me.",
+        "Yeah actually - I'm currently participating in the video game tournament again and it's INTENSE! There's so much adrenaline flowing."
+      ],
+      "visual_queries": [
+        "video game tournament trophy game screenshot",
+        "pet turtles mario luigi",
+        "video game tournament trophy cash prize"
+      ],
+      "matched_memories": [
+        "Nate won his first video game tournament the week before 21 January 2022.",
+        "Nate felt excited about winning his first video game tournament the week before 21 January 2022.",
+        "Nate is currently participating in the video game tournament again and finds it intense with a lot of adrenaline flowing.",
+        "Nate said gaming has been his focus and he has been practicing a lot.",
+        "Nate has won a few gaming tournaments.",
+        "the week before 2 May 2022 Nate won his second tournament.",
+        "Nate shared a photo of a woman with purple hair and a black dress.",
+        "Nate won another regional video game tournament the week before 3 June 2022.",
+        "Nate met some new people at the regional video game tournament he won the week before 3 June 2022.",
+        "Nate enjoys connecting with fellow gamers.",
+        "Nate thinks connecting with fellow gamers is always awesome.",
+        "Nate won his fourth video game tournament on Friday.",
+        "Nate's fourth video game tournament victory was online.",
+        "Nate felt the victory was indescribable and is proud that he can make money doing what he loves.",
+        "Nate shared a photo of a television screen showing a trophy.",
+        "Nate felt awesome competing and showing off his skills in the video game tournament.",
+        "Nate won an international tournament 21 August 2022 (2022-08-21).",
+        "Nate said gaming has brought him much success.",
+        "Nate is able to make a living at gaming, which he is passionate about.",
+        "Nate shared a photography of two turtles sitting on a rock in a pond.",
+        "Nate said hanging out with the turtles has been a big help, especially recently.",
+        "Nate had a letdown in a video game tournament and did not do too great even though he tried.",
+        "Nate is trying to stay positive after the video game tournament setback.",
+        "Nate says so much has happened.",
+        "Nate says the turtles are cute.",
+        "Nate won a really big video game tournament last week.",
+        "Nate made a lot of money from winning the video game tournament.",
+        "Nate shared a photo of a trophy and a Nintendo GameCube controller on a table.",
+        "Nate said the tart Joanna shared looks yummy.",
+        "Nate won a really big video game tournament last week and it was awesome.",
+        "Nate won the final of a big Valorant tournament the Saturday before 7 November 2022.",
+        "Nate felt seeing his name as the champion was the best feeling.",
+        "Nate said tournaments bring out strong emotions in him.",
+        "Nate won his first video game tournament the week before 21 January 2022, playing Counter-Strike: Global Offensive with his team and feeling excited about the victory.",
+        "Nate won his first video game tournament the week before 21 January 2022, playing Counter-Strike: Global Offensive with his team and feeling excited about the victory.",
+        "Nate is currently competing in a video game tournament, which he describes as intense and adrenaline-filled, and Joanna has acknowledged the difficulty of sustaining such intense gaming over multiple days.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "Nate won a regional video game tournament the week before 3 June 2022, which boosted his confidence and validated his hard work; he also met new people there and felt happy with his tournament progress.",
+        "Nate won a regional video game tournament the week before 3 June 2022, which boosted his confidence and validated his hard work; he also met new people there and felt happy with his tournament progress.",
+        "Nate values social connections within the gaming community, finding it awesome to meet and connect with fellow gamers at events like tournaments.",
+        "Nate values social connections within the gaming community, finding it awesome to meet and connect with fellow gamers at events like tournaments.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate experienced a disappointing setback in a recent video game tournament, acknowledging he didn't perform well despite his efforts. He is actively trying to maintain a positive outlook, framing the loss as part of the learning curve.",
+        "Nate experienced a disappointing setback in a recent video game tournament, acknowledging he didn't perform well despite his efforts. He is actively trying to maintain a positive outlook, framing the loss as part of the learning curve.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "nine"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "nine"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 80,
+      "category": 1,
+      "question": "How many screenplays has Joanna written?",
+      "answer": "three",
+      "evidence": [
+        "D12:13",
+        "D12:14",
+        "D2:3",
+        "D4:10",
+        "D5:1"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D12:13",
+        "D12:14",
+        "D2:3",
+        "D4:10",
+        "D5:1"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Wow, that looks great Joanna! Is that your third one?",
+        "Yep! I chose to write about this because it's really personal. It's about loss, identity, and connection. It's a story I've had for ages but just got the guts to write it. It was hard, but I'm so proud of it.",
+        "Woo! I finally finished my first full screenplay and printed it last Friday. I've been working on for a while, such a relief to have it all done!",
+        "Yeah Nate, your cooking is amazing! I can't stop thinking about the screenplay, so I just started writing another one while I wait to hear back about how the first one did.",
+        "Hey Nate, it's been a minute! I wrapped up my second script, and the feels have been wild. Sometimes I'm so relieved, but other times I just feel anxious about what comes next. It's a mix of excitement and terror, thinking about my work getting noticed and hitting the big screen."
+      ],
+      "visual_queries": [
+        "screenplay laptop"
+      ],
+      "matched_memories": [
+        "Joanna finished her first full screenplay and printed it on Friday, January 21, 2022.",
+        "Joanna had been working on her first full screenplay for a while before finishing it.",
+        "Joanna shared a photograph of a book with a page of text on it.",
+        "Joanna told Nate his cooking is amazing.",
+        "Joanna cannot stop thinking about the screenplay, so she just started writing another one while she waits to hear back about how the first one did.",
+        "Joanna told Nate that she wrapped up her second script.",
+        "Joanna feels a mix of excitement and terror about her work getting noticed and hitting the big screen.",
+        "Joanna sometimes feels relieved and other times anxious about what comes next after wrapping up her second script.",
+        "Joanna confirmed that the work she shared is her third one.",
+        "Joanna chose to write about this third work because it is really personal.",
+        "Joanna's third work is about loss, identity, and connection.",
+        "Joanna had the story for ages but just got the guts to write it.",
+        "Joanna found writing the story hard but is very proud of it.",
+        "Joanna completed her first full-length screenplay, a drama/romance, on Friday, January 21, 2022, after working on it for a while. She experienced mixed emotions of relief, excitement, and anxiety, and plans to submit it to film festivals in hopes of attracting producers and directors and gaining positive feedback and new opportunities.",
+        "Joanna completed her first full-length screenplay, a drama/romance, on Friday, January 21, 2022, after working on it for a while. She experienced mixed emotions of relief, excitement, and anxiety, and plans to submit it to film festivals in hopes of attracting producers and directors and gaining positive feedback and new opportunities.",
+        "Joanna completed her first full-length screenplay, a drama/romance, on Friday, January 21, 2022, after working on it for a while. She experienced mixed emotions of relief, excitement, and anxiety, and plans to submit it to film festivals in hopes of attracting producers and directors and gaining positive feedback and new opportunities.",
+        "Joanna is writing a second screenplay while awaiting feedback on her first. The new work is a semi-autobiographical story about a thirty-year-old woman on a road trip of self-discovery and healing after a loss, inspired by Joanna's own personal experiences and journey.",
+        "Joanna has completed her second script and is actively pursuing its next steps through research and networking, while managing mixed emotions of relief, anxiety, hope, and doubt. Nate provides consistent encouragement and emotional support, which Joanna credits as a key source of motivation to keep pushing forward.",
+        "Joanna has completed her second script and is actively pursuing its next steps through research and networking, while managing mixed emotions of relief, anxiety, hope, and doubt. Nate provides consistent encouragement and emotional support, which Joanna credits as a key source of motivation to keep pushing forward.",
+        "Joanna has completed her second script and is actively pursuing its next steps through research and networking, while managing mixed emotions of relief, anxiety, hope, and doubt. Nate provides consistent encouragement and emotional support, which Joanna credits as a key source of motivation to keep pushing forward.",
+        "Joanna completed her third creative writing project, a deeply personal story about loss, identity, and connection that she had long wanted to write but only recently found the courage to tackle; she found the process difficult but is very proud of the result.",
+        "Joanna completed her third creative writing project, a deeply personal story about loss, identity, and connection that she had long wanted to write but only recently found the courage to tackle; she found the process difficult but is very proud of the result.",
+        "Joanna completed her third creative writing project, a deeply personal story about loss, identity, and connection that she had long wanted to write but only recently found the courage to tackle; she found the process difficult but is very proud of the result.",
+        "Joanna completed her third creative writing project, a deeply personal story about loss, identity, and connection that she had long wanted to write but only recently found the courage to tackle; she found the process difficult but is very proud of the result.",
+        "Joanna completed her third creative writing project, a deeply personal story about loss, identity, and connection that she had long wanted to write but only recently found the courage to tackle; she found the process difficult but is very proud of the result."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "three"
+      ],
+      "global_answer_token_coverage": 1.0,
+      "globally_missing_answer_tokens": [],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 81,
+      "category": 1,
+      "question": "How many tournaments has Nate won?",
+      "answer": "seven",
+      "evidence": [
+        "D10:4",
+        "D14:8",
+        "D17:1",
+        "D19:1",
+        "D1:3",
+        "D22:2",
+        "D27:1"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D10:4",
+        "D14:8",
+        "D17:1",
+        "D19:1",
+        "D1:3",
+        "D22:2",
+        "D27:1"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Gaming has been my focus - practicing a lot and even winning a few tournaments. Last week I won my second tournament!",
+        "I've been doing great - I just won another regional video game tournament last week! It was so cool, plus I met some new people. Connecting with fellow gamers is always awesome.",
+        "Hey Joanna, check this out! I won my fourth video game tournament on Friday! It was awesome competing and showing off my skills - and the victory was indescribable. I'm really proud that I can make money doing what I love. This one was online!",
+        "Woah Joanna, I won an international tournament yesterday! It was wild. Gaming has brought me so much success and now I'm able to make a living at something I'm passionate about - I'm loving it.",
+        "Hey Joanna! That's cool! I won my first video game tournament last week - so exciting!",
+        "Hey Joanna! That tart looks yummy! Lately, I've been doing great - I won a really big video game tournament last week and it was awesome! I still can't believe I made so much money from it.",
+        "Hey Joanna! Hope you’re doing alright. Crazy thing happened - I was in the final of a big Valorant tournament last Saturday, and I won! It was the best feeling to see my name as the champion. Tournaments really bring out strong emotions in me."
+      ],
+      "visual_queries": [
+        "video game tournament trophy game screenshot",
+        "video game tournament trophy cash prize"
+      ],
+      "matched_memories": [
+        "Nate won his first video game tournament the week before 21 January 2022.",
+        "Nate felt excited about winning his first video game tournament the week before 21 January 2022.",
+        "Nate said gaming has been his focus and he has been practicing a lot.",
+        "Nate has won a few gaming tournaments.",
+        "the week before 2 May 2022 Nate won his second tournament.",
+        "Nate shared a photo of a woman with purple hair and a black dress.",
+        "Nate won another regional video game tournament the week before 3 June 2022.",
+        "Nate met some new people at the regional video game tournament he won the week before 3 June 2022.",
+        "Nate enjoys connecting with fellow gamers.",
+        "Nate thinks connecting with fellow gamers is always awesome.",
+        "Nate won his fourth video game tournament on Friday.",
+        "Nate's fourth video game tournament victory was online.",
+        "Nate felt the victory was indescribable and is proud that he can make money doing what he loves.",
+        "Nate shared a photo of a television screen showing a trophy.",
+        "Nate felt awesome competing and showing off his skills in the video game tournament.",
+        "Nate won an international tournament 21 August 2022 (2022-08-21).",
+        "Nate said gaming has brought him much success.",
+        "Nate is able to make a living at gaming, which he is passionate about.",
+        "Nate won a really big video game tournament last week.",
+        "Nate made a lot of money from winning the video game tournament.",
+        "Nate shared a photo of a trophy and a Nintendo GameCube controller on a table.",
+        "Nate said the tart Joanna shared looks yummy.",
+        "Nate won a really big video game tournament last week and it was awesome.",
+        "Nate won the final of a big Valorant tournament the Saturday before 7 November 2022.",
+        "Nate felt seeing his name as the champion was the best feeling.",
+        "Nate said tournaments bring out strong emotions in him.",
+        "Nate won his first video game tournament the week before 21 January 2022, playing Counter-Strike: Global Offensive with his team and feeling excited about the victory.",
+        "Nate won his first video game tournament the week before 21 January 2022, playing Counter-Strike: Global Offensive with his team and feeling excited about the victory.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "Nate won a regional video game tournament the week before 3 June 2022, which boosted his confidence and validated his hard work; he also met new people there and felt happy with his tournament progress.",
+        "Nate won a regional video game tournament the week before 3 June 2022, which boosted his confidence and validated his hard work; he also met new people there and felt happy with his tournament progress.",
+        "Nate values social connections within the gaming community, finding it awesome to meet and connect with fellow gamers at events like tournaments.",
+        "Nate values social connections within the gaming community, finding it awesome to meet and connect with fellow gamers at events like tournaments.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "seven"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "seven"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 85,
+      "category": 3,
+      "question": "Was the first half of September 2022 a good month career-wise for Nate and Joanna? Answer yes or no.",
+      "answer": "No; because both of them faced setbacks in their career",
+      "evidence": [
+        "D20:1",
+        "D21:1"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D20:1",
+        "D21:1"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Hey Joanna! Long time no talk. So much has happened. Look how cute they are! Hanging with them has been a big help, especially recently. Speaking of which, I just had a letdown in a video game tourney - I didn't do too great, even though I tried. It was a setback, but I'm trying to stay positive.",
+        "Hey Nate, long time no see! My laptop crashed last week and I lost all my work - super frustrating! As a writer, my laptop is like half of my lifeline so losing all progress was like a major blow."
+      ],
+      "visual_queries": [
+        "pet turtles mario luigi"
+      ],
+      "matched_memories": [
+        "Nate shared a photography of two turtles sitting on a rock in a pond.",
+        "Nate said hanging out with the turtles has been a big help, especially recently.",
+        "Nate had a letdown in a video game tournament and did not do too great even though he tried.",
+        "Nate is trying to stay positive after the video game tournament setback.",
+        "Nate says so much has happened.",
+        "Nate says the turtles are cute.",
+        "Joanna's laptop crashed the week before 14 September 2022 and she lost all her work.",
+        "Joanna is a writer and considers her laptop like half of her lifeline.",
+        "Joanna found losing all her work progress to be a major blow.",
+        "Nate experienced a disappointing setback in a recent video game tournament, acknowledging he didn't perform well despite his efforts. He is actively trying to maintain a positive outlook, framing the loss as part of the learning curve.",
+        "Nate experienced a disappointing setback in a recent video game tournament, acknowledging he didn't perform well despite his efforts. He is actively trying to maintain a positive outlook, framing the loss as part of the learning curve.",
+        "Joanna, a writer who depends heavily on her laptop, experienced a major setback when it crashed the week before 14 September 2022, causing unrecoverable loss of all her work. To prevent this from happening again, she has since acquired an external drive for backups.",
+        "Joanna, a writer who depends heavily on her laptop, experienced a major setback when it crashed the week before 14 September 2022, causing unrecoverable loss of all her work. To prevent this from happening again, she has since acquired an external drive for backups.",
+        "Joanna, a writer who depends heavily on her laptop, experienced a major setback when it crashed the week before 14 September 2022, causing unrecoverable loss of all her work. To prevent this from happening again, she has since acquired an external drive for backups."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "both",
+        "career",
+        "faced",
+        "setbacks"
+      ],
+      "global_answer_token_coverage": 0.75,
+      "globally_missing_answer_tokens": [
+        "setbacks"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 86,
+      "category": 3,
+      "question": "What kind of job is Joanna beginning to preform the duties of because of her movie scripts?",
+      "answer": "filmmaker.",
+      "evidence": [
+        "D29:1"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D29:1"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Nate, can you believe it? I'm finally filming my own movie from the road-trip script!"
+      ],
+      "visual_queries": [
+        "movie clapperboard movie set"
+      ],
+      "matched_memories": [
+        "Joanna is finally filming her own movie from the road-trip script.",
+        "Joanna shared a photo of a person holding a clap board with a dog sleeping in a dog bed.",
+        "Nate congratulated Joanna on her movie and said he was not surprised that her hard work paid off.",
+        "Nate shared a photo of a trophy and a game controller on a table.",
+        "Nate said it must feel awesome for Joanna to see her script come alive in a movie.",
+        "Nate said it is pretty cool when something Joanna loves brings success.",
+        "Nate asked Joanna to tell him more about her movie.",
+        "Joanna is currently filming her own movie based on her road-trip script, and she finds the experience exciting and fulfilling. Nate congratulated her and was unsurprised by her success, noting it must feel great to see her vision come alive. Joanna shared that the coolest moment on set so far was when an actor praised her script, which gave her chills.",
+        "Joanna is currently filming her own movie based on her road-trip script, and she finds the experience exciting and fulfilling. Nate congratulated her and was unsurprised by her success, noting it must feel great to see her vision come alive. Joanna shared that the coolest moment on set so far was when an actor praised her script, which gave her chills.",
+        "Joanna is currently filming her own movie based on her road-trip script, and she finds the experience exciting and fulfilling. Nate congratulated her and was unsurprised by her success, noting it must feel great to see her vision come alive. Joanna shared that the coolest moment on set so far was when an actor praised her script, which gave her chills.",
+        "Joanna is currently filming her own movie based on her road-trip script, and she finds the experience exciting and fulfilling. Nate congratulated her and was unsurprised by her success, noting it must feel great to see her vision come alive. Joanna shared that the coolest moment on set so far was when an actor praised her script, which gave her chills.",
+        "Joanna is currently filming her own movie based on her road-trip script, and she finds the experience exciting and fulfilling. Nate congratulated her and was unsurprised by her success, noting it must feel great to see her vision come alive. Joanna shared that the coolest moment on set so far was when an actor praised her script, which gave her chills."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "filmmaker"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "filmmaker"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 88,
+      "category": 3,
+      "question": "What state did Nate visit?",
+      "answer": "Florida",
+      "evidence": [
+        "D29:6"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D29:6"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Wow Joanna, that must have been so exciting! It's incredible when you get those moments of joy. Anyway, I took my turtles to the beach in Tampa yesterday! They always bring me peace in the craziness of life."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Nate took his turtles to the beach in Tampa 10 November 2022 (2022-11-10).",
+        "Nate's turtles always bring him peace in the craziness of life.",
+        "Nate shared a photo of a turtle in a sink with a reflection of its head.",
+        "Nate finds his turtles to be a calming, low-maintenance source of peace that reminds him to slow down and appreciate small things; he took them to the beach in Tampa on 2022-11-10 and enjoys seeing them soak in the sun.",
+        "Nate finds his turtles to be a calming, low-maintenance source of peace that reminds him to slow down and appreciate small things; he took them to the beach in Tampa on 2022-11-10 and enjoys seeing them soak in the sun."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "florida"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "florida"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 137,
+      "category": 4,
+      "question": "How many video game tournaments has Nate won by July 10, 2022?",
+      "answer": "Four",
+      "evidence": [
+        "D17:1"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D17:1"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Hey Joanna, check this out! I won my fourth video game tournament on Friday! It was awesome competing and showing off my skills - and the victory was indescribable. I'm really proud that I can make money doing what I love. This one was online!"
+      ],
+      "visual_queries": [
+        "video game tournament trophy game screenshot"
+      ],
+      "matched_memories": [
+        "Nate won his fourth video game tournament on Friday.",
+        "Nate's fourth video game tournament victory was online.",
+        "Nate felt the victory was indescribable and is proud that he can make money doing what he loves.",
+        "Nate shared a photo of a television screen showing a trophy.",
+        "Nate felt awesome competing and showing off his skills in the video game tournament.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "four"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "four"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 151,
+      "category": 4,
+      "question": "How did Joanna celebrate after sharing her book with her writers group?",
+      "answer": "making a delicious treat",
+      "evidence": [
+        "D19:8"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D19:8"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Thanks, Nate! It feels great knowing that people like my writing. I celebrated by making this delicious treat - yum! Any plans for the weekend?"
+      ],
+      "visual_queries": [
+        "raspberry chia pudding parfait dessert"
+      ],
+      "matched_memories": [
+        "Joanna thanked Nate and said it feels great knowing that people like her writing.",
+        "Joanna celebrated by making a raspberry chia pudding parfait.",
+        "Joanna asked Nate if he had any plans for the weekend.",
+        "Joanna shared a photo of raspberry chia pudding parfaits.",
+        "Nate is taking some time off this weekend to chill with his pets.",
+        "Nate asked Joanna if anything cool was happening with her.",
+        "Joanna shared her book with her writers group around 22 August 2022 and, despite feeling nervous beforehand, received positive feedback that made her feel her hard work was paying off; Nate encouraged her that the feedback showed people were connecting with her writing, and she celebrated by making a raspberry chia pudding parfait.",
+        "Joanna shared her book with her writers group around 22 August 2022 and, despite feeling nervous beforehand, received positive feedback that made her feel her hard work was paying off; Nate encouraged her that the feedback showed people were connecting with her writing, and she celebrated by making a raspberry chia pudding parfait.",
+        "Nate and Joanna both planned relaxing weekends and agreed on the importance of taking breaks and finding balance for mental health, creativity, and happiness."
+      ],
+      "answer_token_coverage": 0.3333,
+      "missing_answer_tokens": [
+        "delicious",
+        "treat"
+      ],
+      "global_answer_token_coverage": 1.0,
+      "globally_missing_answer_tokens": [],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    }
+  ],
+  "low_global_answer_detail_coverage": [
+    {
+      "qa_index": 3,
+      "category": 2,
+      "question": "When did Joanna first watch \"Eternal Sunshine of the Spotless Mind?",
+      "answer": "2019",
+      "evidence": [
+        "D1:18"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D1:18"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Yep, that movie is awesome. I first watched it around 3 years ago. I even went out and got a physical copy!"
+      ],
+      "visual_queries": [
+        "eternal sunshine of spotless mind dvd cover"
+      ],
+      "matched_memories": [
+        "Joanna said \"Eternal Sunshine of the Spotless Mind\" is awesome, that she first watched it around 3 years ago, and that she went out and got a physical copy.",
+        "Joanna shared a photo of her \"Eternal Sunshine of the Spotless Mind\" DVD.",
+        "Joanna recommended her favorite romantic drama, \"Eternal Sunshine of the Spotless Mind,\" to Nate, sharing its poster and a photo of her physical DVD copy; she first watched it about 3 years ago and has seen it a few times, while Nate said he loves classics and will check it out.",
+        "Joanna recommended her favorite romantic drama, \"Eternal Sunshine of the Spotless Mind,\" to Nate, sharing its poster and a photo of her physical DVD copy; she first watched it about 3 years ago and has seen it a few times, while Nate said he loves classics and will check it out."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "2019"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "2019"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 6,
+      "category": 1,
+      "question": "What are Joanna's hobbies?",
+      "answer": "Writing, watchingmovies, exploringnature, hanging withfriends.",
+      "evidence": [
+        "D1:10",
+        "D2:25"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D1:10",
+        "D2:25"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Yeah! Besides writing, I also enjoy reading, watching movies, and exploring nature. Anything else you enjoy doing, Nate?",
+        "Writing and hanging with friends! That way I can express myself through stories, or just have a good time with people."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna enjoys reading, watching movies, and exploring nature besides writing.",
+        "Nate's main hobbies are playing video games and watching movies.",
+        "Joanna says writing and hanging with friends bring her joy.",
+        "Joanna says writing allows her to express herself through stories.",
+        "Joanna says hanging with friends allows her to have a good time with people.",
+        "Nate and Joanna discovered they share an interest in watching movies, though their preferred genres differ: Nate enjoys action and sci-fi, while Joanna prefers dramas and romcoms.",
+        "Nate and Joanna discovered they share an interest in watching movies, though their preferred genres differ: Nate enjoys action and sci-fi, while Joanna prefers dramas and romcoms.",
+        "Joanna identifies writing as a core passion and primary source of joy, using it to express her feelings, create imaginative worlds and characters, and cope with anxiety; she is committed to continuing it and cannot imagine life without it, while also valuing time with friends.",
+        "Joanna identifies writing as a core passion and primary source of joy, using it to express her feelings, create imaginative worlds and characters, and cope with anxiety; she is committed to continuing it and cannot imagine life without it, while also valuing time with friends.",
+        "Joanna identifies writing as a core passion and primary source of joy, using it to express her feelings, create imaginative worlds and characters, and cope with anxiety; she is committed to continuing it and cannot imagine life without it, while also valuing time with friends."
+      ],
+      "answer_token_coverage": 0.4,
+      "missing_answer_tokens": [
+        "exploringnature",
+        "watchingmovies",
+        "withfriends"
+      ],
+      "global_answer_token_coverage": 0.4,
+      "globally_missing_answer_tokens": [
+        "exploringnature",
+        "watchingmovies",
+        "withfriends"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 9,
+      "category": 2,
+      "question": "When did Nate get his first two turtles?",
+      "answer": "2019",
+      "evidence": [
+        "D2:12"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D2:12"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I've had them for 3 years now and they bring me tons of joy!"
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Nate has had the turtle and turtleling for 3 years and they bring him tons of joy.",
+        "Nate has owned a turtle and a turtleling for 3 years, and he values them as calming companions during stressful or important moments, recommending small pets like them for stress relief."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "2019"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "2019"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 13,
+      "category": 3,
+      "question": "What underlying condition might Joanna have based on her allergies?",
+      "answer": "asthma",
+      "evidence": [
+        "D2:23",
+        "D5:11"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D2:23",
+        "D5:11"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I'm allergic to most reptiles and animals with fur. It can be a bit of a drag, but I find other ways to be happy.",
+        "I wish I wasn't allergic! I would get two turtles today if I could! I found out recently I'm allergic to cockroaches as well, so who knows if I'll ever get a pet."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna is allergic to most reptiles and animals with fur.",
+        "Joanna says her allergies can be a bit of a drag, but she finds other ways to be happy.",
+        "Joanna is allergic and would get two turtles 18 March 2022 if she could.",
+        "Joanna found out recently that she is allergic to cockroaches as well.",
+        "Joanna is unsure if she will ever get a pet because of her allergies.",
+        "Joanna wishes she wasn't allergic and would get two turtles 18 March 2022 if she could.",
+        "Joanna has severe pet allergies to most reptiles and furry animals, causing facial puffiness and itching, so she avoids them and instead finds happiness through writing and spending time with friends.",
+        "Joanna has severe pet allergies to most reptiles and furry animals, causing facial puffiness and itching, so she avoids them and instead finds happiness through writing and spending time with friends.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "asthma"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "asthma"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 20,
+      "category": 1,
+      "question": "How many times has Joanna found new hiking trails?",
+      "answer": "twice",
+      "evidence": [
+        "D11:3",
+        "D8:4"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D11:3",
+        "D8:4"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I went hiking and found some more amazing trails in my town. It was such an awesome experience! I think I am an expert hiker now.",
+        "It really is! On a different note, I found an awesome hiking trail in my hometown yesterday! It was gorgeous. Nature is so inspiring, and it's a great way to reset. Do you know of any good hiking spots?"
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna found an awesome hiking trail in her hometown 16 April 2022.",
+        "Joanna thinks the hiking trail she found in her hometown 16 April 2022 was gorgeous.",
+        "Joanna finds nature inspiring and considers it a great way to reset.",
+        "Joanna asked Nate if he knows of any good hiking spots.",
+        "Nate is not really into hiking.",
+        "Nate is curious to see what the hiking trail Joanna found looks like.",
+        "Nate heard there is a nice trail just north of where he lives.",
+        "Joanna went hiking and found more amazing trails in her town.",
+        "Joanna said the hiking experience was awesome and that she thinks she is an expert hiker now.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "On 16 April 2022, Joanna and Nate bonded over a shared appreciation for nature. Joanna described finding a gorgeous hiking trail in her hometown and said nature has always been her haven, helping her reset and feel calm. Nate, though not really into hiking, likes nature and was open to possibly joining Joanna on a hike, mentioning a trail north of where he lives.",
+        "Joanna recently went hiking in her town and discovered new trails, including the peaceful Whispering Falls, where she took a waterfall photo. She now considers herself an expert hiker and says hiking has opened up a new world for her, making her feel like a different person. The experience left her calm, present, and creatively inspired, especially toward writing a drama or movie.",
+        "Joanna recently went hiking in her town and discovered new trails, including the peaceful Whispering Falls, where she took a waterfall photo. She now considers herself an expert hiker and says hiking has opened up a new world for her, making her feel like a different person. The experience left her calm, present, and creatively inspired, especially toward writing a drama or movie."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "twice"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "twice"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 44,
+      "category": 2,
+      "question": "How long did it take for Joanna to finish writing her book?",
+      "answer": "four months",
+      "evidence": [
+        "D17:14",
+        "D22:9"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D17:14",
+        "D22:9"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I will! I actually started on a book recently since my movie did well!",
+        "I'm so glad you enjoyed it! I recommended it to you a while back. I watched it too and it really spoke to me. Themes like sisterhood, love, and chasing dreams were explored so well. By the way, I finished up my writing for my book last week. Put in a ton of late nights and edits but finally got it done. I'm so proud of it! Can't wait to see what happens next."
+      ],
+      "visual_queries": [
+        "notebook writing talent dreams"
+      ],
+      "matched_memories": [
+        "Joanna said she actually started on a book recently since her movie did well.",
+        "Joanna shared a photo of a person holding a notebook with a handwritten page.",
+        "Joanna recommended a movie to Nate a while back, and she watched it too; the movie really spoke to her.",
+        "Joanna felt the movie explored themes like sisterhood, love, and chasing dreams very well.",
+        "Joanna finished writing her book the week before 6 October 2022 after putting in many late nights and edits.",
+        "Joanna is very proud of finishing her book and cannot wait to see what happens next.",
+        "Joanna has started writing a book following the success of her movie. The story is deep and emotional, exploring themes of loss, redemption, and forgiveness. She is excited about the project and considering publishing it, which would be her first published book.",
+        "Joanna and Nate discussed the movie \"Little Women,\" which Joanna had previously recommended and both watched. Nate found the acting awesome, the story captivating, and recommended it as a good movie; Joanna felt it spoke to her through its exploration of sisterhood, love, and chasing dreams.",
+        "Joanna and Nate discussed the movie \"Little Women,\" which Joanna had previously recommended and both watched. Nate found the acting awesome, the story captivating, and recommended it as a good movie; Joanna felt it spoke to her through its exploration of sisterhood, love, and chasing dreams.",
+        "Joanna completed writing her book the week before 6 October 2022 after significant effort and late nights, and she is proud of the accomplishment. Nate congratulated her, acknowledged the effort involved, and expressed confidence the book will be great. Joanna thanked Nate, valued his support throughout the process, and drew a parallel between her dedication and his recent tournament win, noting that hard work pays off.",
+        "Joanna completed writing her book the week before 6 October 2022 after significant effort and late nights, and she is proud of the accomplishment. Nate congratulated her, acknowledged the effort involved, and expressed confidence the book will be great. Joanna thanked Nate, valued his support throughout the process, and drew a parallel between her dedication and his recent tournament win, noting that hard work pays off."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "four",
+        "months"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "four",
+        "months"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 50,
+      "category": 1,
+      "question": "How many times has Joanna's scripts been rejected?",
+      "answer": "Twice",
+      "evidence": [
+        "D14:1",
+        "D24:12"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D14:1",
+        "D24:12"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Nate, after finishing my screenplay I got a rejection letter from a major company. It really bummed me out.",
+        "Well, I had a bit of a setback recently - another rejection from a production company."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna finished her screenplay and received a rejection letter from a major company.",
+        "The rejection letter from the major company really bummed Joanna out.",
+        "Joanna recently had a setback: another rejection from a production company.",
+        "Joanna finished her screenplay but received a generic rejection letter from a major company, which left her feeling bummed and disheartened by the lack of feedback.",
+        "Joanna finished her screenplay but received a generic rejection letter from a major company, which left her feeling bummed and disheartened by the lack of feedback.",
+        "Joanna recently faced another rejection from a production company, which Nate suspects is the one she submitted to a film contest. Nate encouraged her, saying rejections do not define her and to keep pursuing the perfect opportunity. Joanna acknowledged the setback was hard but resolved to keep grinding, pushing forward, and believing in herself. Nate expressed respect for her resilience and reminded her that people are cheering her on from the sidelines."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "twice"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "twice"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 54,
+      "category": 1,
+      "question": "How many times has Nate taken his turtles on a walk?",
+      "answer": "Twice.",
+      "evidence": [
+        "D25:15",
+        "D5:4"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D25:15",
+        "D5:4"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I was bored today, so I just took my turtles out for a walk.",
+        "It's normal to have doubts, but you've worked hard and put tons of passion into it. Believe in yourself and things will work out. Here, look at this cute pic - walking them always reminds me to enjoy the small stuff!"
+      ],
+      "visual_queries": [
+        "pet turtles",
+        "adorable photo turtles walk grassy area"
+      ],
+      "matched_memories": [
+        "Nate shared a photography of two tortoises laying on the ground in a jungle.",
+        "Nate said walking his pets always reminds him to enjoy the small stuff.",
+        "Nate told Joanna it is normal to have doubts.",
+        "Nate told Joanna to believe in herself and things will work out.",
+        "Nate was bored on 2022-10-25, so he took his turtles out for a walk and shared a photograph of two turtles sitting on a log in a pond.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate is a lifelong turtle enthusiast who owns at least two turtles with distinct personalities (one adventurous, one reserved). He enjoys caring for them—walking them, feeding them a varied diet of vegetables, fruits, and insects, and holding them—and finds their companionship joyful and adorable."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "twice"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "twice"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 60,
+      "category": 1,
+      "question": "What does Joanna do to remember happy memories?",
+      "answer": "Hangs them on a corkboard, writes themin a notebook.",
+      "evidence": [
+        "D15:9",
+        "D27:34"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D15:9",
+        "D27:34"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Here ya go, a pic of my cork board. It's got quotes, photos, and little keepsakes.",
+        "That sounds so sweet, Nate! I started writing some of my favorite memories down."
+      ],
+      "visual_queries": [
+        "cork board quotes photos loved ones mementos",
+        "handwritten memories notebook"
+      ],
+      "matched_memories": [
+        "Joanna shared a photo of her cork board, which has quotes, photos, and little keepsakes.",
+        "Joanna shared a photo of a picture frame with a picture of a family.",
+        "Joanna started writing down some of her favorite memories.",
+        "Joanna shared a photo of a person holding a notebook with a list of things on it.",
+        "Joanna maintains a cork board as her personal inspiration corner, filled with quotes, photos, and keepsakes. A family photo on the board serves as a daily reminder of her family's love and encouragement, which she says means a lot and keeps her going.",
+        "Joanna maintains a cork board as her personal inspiration corner, filled with quotes, photos, and keepsakes. A family photo on the board serves as a daily reminder of her family's love and encouragement, which she says means a lot and keeps her going.",
+        "Joanna and Nate agree to start documenting their favorite memories, including ones they share together, as a way to preserve and appreciate fond moments while continuing to support each other."
+      ],
+      "answer_token_coverage": 0.2,
+      "missing_answer_tokens": [
+        "corkboard",
+        "hangs",
+        "themin",
+        "writes"
+      ],
+      "global_answer_token_coverage": 0.4,
+      "globally_missing_answer_tokens": [
+        "corkboard",
+        "hangs",
+        "themin"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 67,
+      "category": 3,
+      "question": "What alternative career might Nate consider after gaming?",
+      "answer": "an animalkeeper at a localzoo and workingwith turtles; as heknows a great dealabout turtles andhow to care for them,and he enjoys it.",
+      "evidence": [
+        "D19:3",
+        "D25:19",
+        "D28:25",
+        "D5:8"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D19:3",
+        "D25:19",
+        "D28:25",
+        "D5:8"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I'm really stoked to see all my hard work paying off! I'm super proud of what I accomplished. On another note, my little dudes got a new tank! Check them out, they're so cute, right?!",
+        "They eat a combination of vegetables, fruits, and insects. They have a varied diet.",
+        "Turtles really bring me joy and peace. They have such an effect on us - best buddies ever! I saw another at a pet store and just hade to get him. The tank is big enough now for three, so I figured why not!",
+        "No, not really. Just keep their area clean, feed them properly, and make sure they get enough light. It's actually kind of fun."
+      ],
+      "visual_queries": [
+        "cute pet turtles tank"
+      ],
+      "matched_memories": [
+        "Nate said taking care of turtles is not really tough; just keep their area clean, feed them properly, and make sure they get enough light.",
+        "Nate finds taking care of turtles kind of fun.",
+        "Nate is really stoked to see all his hard work paying off.",
+        "Nate is super proud of what he accomplished.",
+        "Nate's little dudes got a new tank.",
+        "Nate shared a photo of a fish tank with a fish inside of it.",
+        "Nate thinks his little dudes are cute.",
+        "Joanna said Nate's fish are adorable.",
+        "Joanna can see why Nate enjoys spending time with his fish.",
+        "Joanna said Nate's fish look like they have much more room to swim now.",
+        "Nate's turtles eat a combination of vegetables, fruits, and insects, so they have a varied diet.",
+        "Nate shared a photo of a container of lettuce and other greens.",
+        "Nate said turtles really bring him joy and peace and have such an effect on people, calling them best buddies ever.",
+        "Nate saw another turtle at a pet store and just had to get him.",
+        "Nate said the tank is big enough now for three turtles, so he figured why not get another one.",
+        "Nate shared a photo of a turtle swimming in a tank with a metal bar.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate keeps turtles/tortoises as pets because he finds their unique, slow-paced, low-maintenance, and calming nature a welcome contrast to life's rush; he enjoys sharing photos of them and finds pet care fun and relaxing. Joanna admires Nate's turtles and wishes she could have pets, but her allergies (including a recent cockroach allergy) make that unlikely, so Nate offers to send her turtle photos to keep her invested in their growth.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate recently upgraded his fish tank, and he finds his fish to be calming, peaceful companions that make coming home after long gaming sessions more enjoyable.",
+        "Nate is a lifelong turtle enthusiast who owns at least two turtles with distinct personalities (one adventurous, one reserved). He enjoys caring for them—walking them, feeding them a varied diet of vegetables, fruits, and insects, and holding them—and finds their companionship joyful and adorable.",
+        "Nate expanded his pet turtle collection to three, finding joy and peace in caring for them and considering them his best buddies.",
+        "Nate expanded his pet turtle collection to three, finding joy and peace in caring for them and considering them his best buddies.",
+        "Nate expanded his pet turtle collection to three, finding joy and peace in caring for them and considering them his best buddies.",
+        "Nate expanded his pet turtle collection to three, finding joy and peace in caring for them and considering them his best buddies."
+      ],
+      "answer_token_coverage": 0.3,
+      "missing_answer_tokens": [
+        "andhow",
+        "animalkeeper",
+        "dealabout",
+        "great",
+        "heknows",
+        "localzoo",
+        "workingwith"
+      ],
+      "global_answer_token_coverage": 0.4,
+      "globally_missing_answer_tokens": [
+        "andhow",
+        "animalkeeper",
+        "dealabout",
+        "heknows",
+        "localzoo",
+        "workingwith"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 69,
+      "category": 3,
+      "question": "How many hikes has Joanna been on?",
+      "answer": "Four",
+      "evidence": [
+        "D11:5",
+        "D14:21",
+        "D28:22",
+        "D7:6"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D11:5",
+        "D14:21",
+        "D28:22",
+        "D7:6"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Yeah, I did! Loved this spot on the hike. The rush of the water was so soothing.",
+        "Oh? Are you going to invite your tournament friends?",
+        "Thanks, Nate! I took that pic on a hike last summer near Fort Wayne. The sunset and the surrounding beauty were just incredible. It was an awesome reminder of nature's beauty.",
+        "That's amazing, Nate! Your boldness really inspired me. It reminded me of this gorgeous sunset I saw while hiking the other day. It made me realize the importance of showing the world who we are."
+      ],
+      "visual_queries": [
+        "waterfall lush greenery",
+        "sunset hike pink blue bold"
+      ],
+      "matched_memories": [
+        "Joanna saw a gorgeous sunset while hiking the other day.",
+        "Joanna shared a photo of a street with a stop sign and a cloudy sky.",
+        "The sunset reminded Joanna of the importance of showing the world who we are.",
+        "Joanna says Nate's boldness inspired her.",
+        "Joanna took photos during the hike and loved a spot where the rush of the water was soothing.",
+        "Joanna shared a photo of a waterfall with a dark sky in the background.",
+        "Joanna asked Nate if he was going to invite his tournament friends to his party.",
+        "Nate said he would definitely invite his tournament friends and some old friends and teammates from other tournaments to his party.",
+        "Joanna took the sunset photo on a hike last summer near Fort Wayne.",
+        "Joanna said the sunset and surrounding beauty were incredible and an awesome reminder of nature's beauty.",
+        "Joanna recently went on a hike where she saw a gorgeous sunset that inspired her to embrace showing the world who she is; she shared a photo from the outing and mentioned she had a great time, while Nate expressed admiration and a bit of jealousy about the experience.",
+        "Joanna recently went on a hike where she saw a gorgeous sunset that inspired her to embrace showing the world who she is; she shared a photo from the outing and mentioned she had a great time, while Nate expressed admiration and a bit of jealousy about the experience.",
+        "Joanna recently went on a hike where she saw a gorgeous sunset that inspired her to embrace showing the world who she is; she shared a photo from the outing and mentioned she had a great time, while Nate expressed admiration and a bit of jealousy about the experience.",
+        "Joanna recently went hiking in her town and discovered new trails, including the peaceful Whispering Falls, where she took a waterfall photo. She now considers herself an expert hiker and says hiking has opened up a new world for her, making her feel like a different person. The experience left her calm, present, and creatively inspired, especially toward writing a drama or movie.",
+        "Joanna recently went hiking in her town and discovered new trails, including the peaceful Whispering Falls, where she took a waterfall photo. She now considers herself an expert hiker and says hiking has opened up a new world for her, making her feel like a different person. The experience left her calm, present, and creatively inspired, especially toward writing a drama or movie.",
+        "Nate is planning a gaming party two weekends from now, which he expects to be hectic but fun. He intends to invite his tournament friends along with old friends and teammates from other tournaments, and he is preparing custom controller decorations for all attendees.",
+        "Joanna shared a sunset photo she took during a hike near Fort Wayne last summer, describing it as a reminder of nature's beauty; Nate responded that such moments stay with a person.",
+        "Joanna shared a sunset photo she took during a hike near Fort Wayne last summer, describing it as a reminder of nature's beauty; Nate responded that such moments stay with a person."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "four"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "four"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 71,
+      "category": 1,
+      "question": "What activities does Nate do with his turtles?",
+      "answer": "takes them onwalks, holds them,feeds themstrawberries, givesthem baths.",
+      "evidence": [
+        "D25:21",
+        "D25:23",
+        "D28:31"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D25:21",
+        "D25:23",
+        "D28:31"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "I love seeing them eat fruit - they get so hyped and it's so cute!",
+        "Yeah, it's adorable! Watching them enjoy their favorite snacks is so fun. I also like holding them.",
+        "Sounds good. Well I'll make sure I give the turtles a bath before you get here so they're ready to play."
+      ],
+      "visual_queries": [
+        "turtles eating strawberries",
+        "turtles joy holding"
+      ],
+      "matched_memories": [
+        "Nate loves seeing his turtles eat fruit because they get so hyped and it is so cute.",
+        "Nate shared a photograph of a group of strawberries and a turtle on a table.",
+        "Nate said it is adorable watching his turtles enjoy their favorite snacks and that he likes holding them.",
+        "Nate shared a photo of a person holding a small turtle in their hand.",
+        "Nate said he will make sure he gives the turtles a bath before Joanna gets there so they are ready to play.",
+        "Nate is a lifelong turtle enthusiast who owns at least two turtles with distinct personalities (one adventurous, one reserved). He enjoys caring for them—walking them, feeding them a varied diet of vegetables, fruits, and insects, and holding them—and finds their companionship joyful and adorable.",
+        "Nate is a lifelong turtle enthusiast who owns at least two turtles with distinct personalities (one adventurous, one reserved). He enjoys caring for them—walking them, feeding them a varied diet of vegetables, fruits, and insects, and holding them—and finds their companionship joyful and adorable.",
+        "Nate and Joanna made plans to hang out soon, with Joanna coming over to watch Nate's turtles from a distance due to her allergy; they agreed to either watch one of Joanna's movies or go to the park, and Nate said he would bathe the turtles beforehand."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "baths",
+        "feeds",
+        "givesthem",
+        "holds",
+        "onwalks",
+        "takes",
+        "themstrawberries"
+      ],
+      "global_answer_token_coverage": 0.2857,
+      "globally_missing_answer_tokens": [
+        "baths",
+        "feeds",
+        "givesthem",
+        "onwalks",
+        "themstrawberries"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 74,
+      "category": 3,
+      "question": "What state did Joanna visit in summer 2021?",
+      "answer": "Indiana",
+      "evidence": [
+        "D28:22"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D28:22"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Thanks, Nate! I took that pic on a hike last summer near Fort Wayne. The sunset and the surrounding beauty were just incredible. It was an awesome reminder of nature's beauty."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Joanna took the sunset photo on a hike last summer near Fort Wayne.",
+        "Joanna said the sunset and surrounding beauty were incredible and an awesome reminder of nature's beauty.",
+        "Joanna shared a sunset photo she took during a hike near Fort Wayne last summer, describing it as a reminder of nature's beauty; Nate responded that such moments stay with a person.",
+        "Joanna shared a sunset photo she took during a hike near Fort Wayne last summer, describing it as a reminder of nature's beauty; Nate responded that such moments stay with a person."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "indiana"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "indiana"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 79,
+      "category": 1,
+      "question": "How many video game tournaments has Nate participated in?",
+      "answer": "nine",
+      "evidence": [
+        "D10:4",
+        "D14:8",
+        "D17:1",
+        "D19:1",
+        "D1:3",
+        "D20:1",
+        "D22:2",
+        "D27:1",
+        "D6:7"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D10:4",
+        "D14:8",
+        "D17:1",
+        "D19:1",
+        "D1:3",
+        "D20:1",
+        "D22:2",
+        "D27:1",
+        "D6:7"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Gaming has been my focus - practicing a lot and even winning a few tournaments. Last week I won my second tournament!",
+        "I've been doing great - I just won another regional video game tournament last week! It was so cool, plus I met some new people. Connecting with fellow gamers is always awesome.",
+        "Hey Joanna, check this out! I won my fourth video game tournament on Friday! It was awesome competing and showing off my skills - and the victory was indescribable. I'm really proud that I can make money doing what I love. This one was online!",
+        "Woah Joanna, I won an international tournament yesterday! It was wild. Gaming has brought me so much success and now I'm able to make a living at something I'm passionate about - I'm loving it.",
+        "Hey Joanna! That's cool! I won my first video game tournament last week - so exciting!",
+        "Hey Joanna! Long time no talk. So much has happened. Look how cute they are! Hanging with them has been a big help, especially recently. Speaking of which, I just had a letdown in a video game tourney - I didn't do too great, even though I tried. It was a setback, but I'm trying to stay positive.",
+        "Hey Joanna! That tart looks yummy! Lately, I've been doing great - I won a really big video game tournament last week and it was awesome! I still can't believe I made so much money from it.",
+        "Hey Joanna! Hope you’re doing alright. Crazy thing happened - I was in the final of a big Valorant tournament last Saturday, and I won! It was the best feeling to see my name as the champion. Tournaments really bring out strong emotions in me.",
+        "Yeah actually - I'm currently participating in the video game tournament again and it's INTENSE! There's so much adrenaline flowing."
+      ],
+      "visual_queries": [
+        "video game tournament trophy game screenshot",
+        "pet turtles mario luigi",
+        "video game tournament trophy cash prize"
+      ],
+      "matched_memories": [
+        "Nate won his first video game tournament the week before 21 January 2022.",
+        "Nate felt excited about winning his first video game tournament the week before 21 January 2022.",
+        "Nate is currently participating in the video game tournament again and finds it intense with a lot of adrenaline flowing.",
+        "Nate said gaming has been his focus and he has been practicing a lot.",
+        "Nate has won a few gaming tournaments.",
+        "the week before 2 May 2022 Nate won his second tournament.",
+        "Nate shared a photo of a woman with purple hair and a black dress.",
+        "Nate won another regional video game tournament the week before 3 June 2022.",
+        "Nate met some new people at the regional video game tournament he won the week before 3 June 2022.",
+        "Nate enjoys connecting with fellow gamers.",
+        "Nate thinks connecting with fellow gamers is always awesome.",
+        "Nate won his fourth video game tournament on Friday.",
+        "Nate's fourth video game tournament victory was online.",
+        "Nate felt the victory was indescribable and is proud that he can make money doing what he loves.",
+        "Nate shared a photo of a television screen showing a trophy.",
+        "Nate felt awesome competing and showing off his skills in the video game tournament.",
+        "Nate won an international tournament 21 August 2022 (2022-08-21).",
+        "Nate said gaming has brought him much success.",
+        "Nate is able to make a living at gaming, which he is passionate about.",
+        "Nate shared a photography of two turtles sitting on a rock in a pond.",
+        "Nate said hanging out with the turtles has been a big help, especially recently.",
+        "Nate had a letdown in a video game tournament and did not do too great even though he tried.",
+        "Nate is trying to stay positive after the video game tournament setback.",
+        "Nate says so much has happened.",
+        "Nate says the turtles are cute.",
+        "Nate won a really big video game tournament last week.",
+        "Nate made a lot of money from winning the video game tournament.",
+        "Nate shared a photo of a trophy and a Nintendo GameCube controller on a table.",
+        "Nate said the tart Joanna shared looks yummy.",
+        "Nate won a really big video game tournament last week and it was awesome.",
+        "Nate won the final of a big Valorant tournament the Saturday before 7 November 2022.",
+        "Nate felt seeing his name as the champion was the best feeling.",
+        "Nate said tournaments bring out strong emotions in him.",
+        "Nate won his first video game tournament the week before 21 January 2022, playing Counter-Strike: Global Offensive with his team and feeling excited about the victory.",
+        "Nate won his first video game tournament the week before 21 January 2022, playing Counter-Strike: Global Offensive with his team and feeling excited about the victory.",
+        "Nate is currently competing in a video game tournament, which he describes as intense and adrenaline-filled, and Joanna has acknowledged the difficulty of sustaining such intense gaming over multiple days.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "Nate won a regional video game tournament the week before 3 June 2022, which boosted his confidence and validated his hard work; he also met new people there and felt happy with his tournament progress.",
+        "Nate won a regional video game tournament the week before 3 June 2022, which boosted his confidence and validated his hard work; he also met new people there and felt happy with his tournament progress.",
+        "Nate values social connections within the gaming community, finding it awesome to meet and connect with fellow gamers at events like tournaments.",
+        "Nate values social connections within the gaming community, finding it awesome to meet and connect with fellow gamers at events like tournaments.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate experienced a disappointing setback in a recent video game tournament, acknowledging he didn't perform well despite his efforts. He is actively trying to maintain a positive outlook, framing the loss as part of the learning curve.",
+        "Nate experienced a disappointing setback in a recent video game tournament, acknowledging he didn't perform well despite his efforts. He is actively trying to maintain a positive outlook, framing the loss as part of the learning curve.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "nine"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "nine"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 81,
+      "category": 1,
+      "question": "How many tournaments has Nate won?",
+      "answer": "seven",
+      "evidence": [
+        "D10:4",
+        "D14:8",
+        "D17:1",
+        "D19:1",
+        "D1:3",
+        "D22:2",
+        "D27:1"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D10:4",
+        "D14:8",
+        "D17:1",
+        "D19:1",
+        "D1:3",
+        "D22:2",
+        "D27:1"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Gaming has been my focus - practicing a lot and even winning a few tournaments. Last week I won my second tournament!",
+        "I've been doing great - I just won another regional video game tournament last week! It was so cool, plus I met some new people. Connecting with fellow gamers is always awesome.",
+        "Hey Joanna, check this out! I won my fourth video game tournament on Friday! It was awesome competing and showing off my skills - and the victory was indescribable. I'm really proud that I can make money doing what I love. This one was online!",
+        "Woah Joanna, I won an international tournament yesterday! It was wild. Gaming has brought me so much success and now I'm able to make a living at something I'm passionate about - I'm loving it.",
+        "Hey Joanna! That's cool! I won my first video game tournament last week - so exciting!",
+        "Hey Joanna! That tart looks yummy! Lately, I've been doing great - I won a really big video game tournament last week and it was awesome! I still can't believe I made so much money from it.",
+        "Hey Joanna! Hope you’re doing alright. Crazy thing happened - I was in the final of a big Valorant tournament last Saturday, and I won! It was the best feeling to see my name as the champion. Tournaments really bring out strong emotions in me."
+      ],
+      "visual_queries": [
+        "video game tournament trophy game screenshot",
+        "video game tournament trophy cash prize"
+      ],
+      "matched_memories": [
+        "Nate won his first video game tournament the week before 21 January 2022.",
+        "Nate felt excited about winning his first video game tournament the week before 21 January 2022.",
+        "Nate said gaming has been his focus and he has been practicing a lot.",
+        "Nate has won a few gaming tournaments.",
+        "the week before 2 May 2022 Nate won his second tournament.",
+        "Nate shared a photo of a woman with purple hair and a black dress.",
+        "Nate won another regional video game tournament the week before 3 June 2022.",
+        "Nate met some new people at the regional video game tournament he won the week before 3 June 2022.",
+        "Nate enjoys connecting with fellow gamers.",
+        "Nate thinks connecting with fellow gamers is always awesome.",
+        "Nate won his fourth video game tournament on Friday.",
+        "Nate's fourth video game tournament victory was online.",
+        "Nate felt the victory was indescribable and is proud that he can make money doing what he loves.",
+        "Nate shared a photo of a television screen showing a trophy.",
+        "Nate felt awesome competing and showing off his skills in the video game tournament.",
+        "Nate won an international tournament 21 August 2022 (2022-08-21).",
+        "Nate said gaming has brought him much success.",
+        "Nate is able to make a living at gaming, which he is passionate about.",
+        "Nate won a really big video game tournament last week.",
+        "Nate made a lot of money from winning the video game tournament.",
+        "Nate shared a photo of a trophy and a Nintendo GameCube controller on a table.",
+        "Nate said the tart Joanna shared looks yummy.",
+        "Nate won a really big video game tournament last week and it was awesome.",
+        "Nate won the final of a big Valorant tournament the Saturday before 7 November 2022.",
+        "Nate felt seeing his name as the champion was the best feeling.",
+        "Nate said tournaments bring out strong emotions in him.",
+        "Nate won his first video game tournament the week before 21 January 2022, playing Counter-Strike: Global Offensive with his team and feeling excited about the victory.",
+        "Nate won his first video game tournament the week before 21 January 2022, playing Counter-Strike: Global Offensive with his team and feeling excited about the victory.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "As of early May 2022, Nate is an active and competitive gamer whose main focus is gaming. He usually plays CS:GO and also plays Street Fighter a lot with friends. After practicing heavily, he won his second tournament the previous week at a local Street Fighter event, discovering he is really good at the game. He described the win as super awesome, felt intense adrenaline during the final match, and the other finalist shook his hand afterward.",
+        "Nate won a regional video game tournament the week before 3 June 2022, which boosted his confidence and validated his hard work; he also met new people there and felt happy with his tournament progress.",
+        "Nate won a regional video game tournament the week before 3 June 2022, which boosted his confidence and validated his hard work; he also met new people there and felt happy with his tournament progress.",
+        "Nate values social connections within the gaming community, finding it awesome to meet and connect with fellow gamers at events like tournaments.",
+        "Nate values social connections within the gaming community, finding it awesome to meet and connect with fellow gamers at events like tournaments.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate won an international gaming tournament on 2022-08-21, feels proud and stoked that his hard work is paying off, and has turned his passion for gaming into a successful career. Joanna congratulated him and expressed pride in his accomplishment.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate recently achieved a major milestone by winning a large video game tournament last week, earning a significant amount of money and sharing a photo of his trophy and Nintendo GameCube controller.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition.",
+        "Nate is a professional Valorant player who recently won a major tournament and is actively preparing for future competitions. He has upgraded his home gaming equipment, including a PC setup and PlayStation 5 controller, which he considers essential for his career and describes as his personal haven for practice and competition."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "seven"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "seven"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 86,
+      "category": 3,
+      "question": "What kind of job is Joanna beginning to preform the duties of because of her movie scripts?",
+      "answer": "filmmaker.",
+      "evidence": [
+        "D29:1"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D29:1"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Nate, can you believe it? I'm finally filming my own movie from the road-trip script!"
+      ],
+      "visual_queries": [
+        "movie clapperboard movie set"
+      ],
+      "matched_memories": [
+        "Joanna is finally filming her own movie from the road-trip script.",
+        "Joanna shared a photo of a person holding a clap board with a dog sleeping in a dog bed.",
+        "Nate congratulated Joanna on her movie and said he was not surprised that her hard work paid off.",
+        "Nate shared a photo of a trophy and a game controller on a table.",
+        "Nate said it must feel awesome for Joanna to see her script come alive in a movie.",
+        "Nate said it is pretty cool when something Joanna loves brings success.",
+        "Nate asked Joanna to tell him more about her movie.",
+        "Joanna is currently filming her own movie based on her road-trip script, and she finds the experience exciting and fulfilling. Nate congratulated her and was unsurprised by her success, noting it must feel great to see her vision come alive. Joanna shared that the coolest moment on set so far was when an actor praised her script, which gave her chills.",
+        "Joanna is currently filming her own movie based on her road-trip script, and she finds the experience exciting and fulfilling. Nate congratulated her and was unsurprised by her success, noting it must feel great to see her vision come alive. Joanna shared that the coolest moment on set so far was when an actor praised her script, which gave her chills.",
+        "Joanna is currently filming her own movie based on her road-trip script, and she finds the experience exciting and fulfilling. Nate congratulated her and was unsurprised by her success, noting it must feel great to see her vision come alive. Joanna shared that the coolest moment on set so far was when an actor praised her script, which gave her chills.",
+        "Joanna is currently filming her own movie based on her road-trip script, and she finds the experience exciting and fulfilling. Nate congratulated her and was unsurprised by her success, noting it must feel great to see her vision come alive. Joanna shared that the coolest moment on set so far was when an actor praised her script, which gave her chills.",
+        "Joanna is currently filming her own movie based on her road-trip script, and she finds the experience exciting and fulfilling. Nate congratulated her and was unsurprised by her success, noting it must feel great to see her vision come alive. Joanna shared that the coolest moment on set so far was when an actor praised her script, which gave her chills."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "filmmaker"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "filmmaker"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 88,
+      "category": 3,
+      "question": "What state did Nate visit?",
+      "answer": "Florida",
+      "evidence": [
+        "D29:6"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D29:6"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Wow Joanna, that must have been so exciting! It's incredible when you get those moments of joy. Anyway, I took my turtles to the beach in Tampa yesterday! They always bring me peace in the craziness of life."
+      ],
+      "visual_queries": [],
+      "matched_memories": [
+        "Nate took his turtles to the beach in Tampa 10 November 2022 (2022-11-10).",
+        "Nate's turtles always bring him peace in the craziness of life.",
+        "Nate shared a photo of a turtle in a sink with a reflection of its head.",
+        "Nate finds his turtles to be a calming, low-maintenance source of peace that reminds him to slow down and appreciate small things; he took them to the beach in Tampa on 2022-11-10 and enjoys seeing them soak in the sun.",
+        "Nate finds his turtles to be a calming, low-maintenance source of peace that reminds him to slow down and appreciate small things; he took them to the beach in Tampa on 2022-11-10 and enjoys seeing them soak in the sun."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "florida"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "florida"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    },
+    {
+      "qa_index": 137,
+      "category": 4,
+      "question": "How many video game tournaments has Nate won by July 10, 2022?",
+      "answer": "Four",
+      "evidence": [
+        "D17:1"
+      ],
+      "invalid_evidence": [],
+      "covered_evidence": [
+        "D17:1"
+      ],
+      "missing_evidence": [],
+      "raw_evidence": [
+        "Hey Joanna, check this out! I won my fourth video game tournament on Friday! It was awesome competing and showing off my skills - and the victory was indescribable. I'm really proud that I can make money doing what I love. This one was online!"
+      ],
+      "visual_queries": [
+        "video game tournament trophy game screenshot"
+      ],
+      "matched_memories": [
+        "Nate won his fourth video game tournament on Friday.",
+        "Nate's fourth video game tournament victory was online.",
+        "Nate felt the victory was indescribable and is proud that he can make money doing what he loves.",
+        "Nate shared a photo of a television screen showing a trophy.",
+        "Nate felt awesome competing and showing off his skills in the video game tournament.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves.",
+        "Nate won his fourth video game tournament on Friday, an online event that he found awesome and whose victory felt indescribable; he is proud to make money doing what he loves."
+      ],
+      "answer_token_coverage": 0.0,
+      "missing_answer_tokens": [
+        "four"
+      ],
+      "global_answer_token_coverage": 0.0,
+      "globally_missing_answer_tokens": [
+        "four"
+      ],
+      "answer_tokens_only_in_visual_query": [],
+      "dropped_answer_candidates": []
+    }
+  ]
+}

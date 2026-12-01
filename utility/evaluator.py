@@ -56,7 +56,11 @@ class UnifiedUtilityEvaluator:
     def __init__(self, checkpoint_path, device=None):
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         checkpoint = torch.load(checkpoint_path, map_location=self.device, weights_only=False)
-        self.model = SetUtilityModel(**checkpoint["config"]).to(self.device)
+        model_config = dict(checkpoint["config"])
+        # Checkpoints created before input normalization was introduced retain
+        # their original inference behavior.
+        model_config.setdefault("normalize_inputs", False)
+        self.model = SetUtilityModel(**model_config).to(self.device)
         self.model.load_state_dict(checkpoint["model_state"])
         self.model.eval()
 

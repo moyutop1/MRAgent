@@ -25,8 +25,13 @@ def operation_pos_weights(records, device):
         labels = [record["label"] for record in records if record["operation"] == operation]
         positives = sum(labels)
         negatives = len(labels) - positives
+        if positives == 0 or negatives == 0:
+            raise ValueError(
+                f"Operation {operation} needs both positive and negative training "
+                f"examples, got positives={positives} negatives={negatives}"
+            )
         weights[operation] = torch.tensor(
-            [max(1.0, negatives / positives)], dtype=torch.float32, device=device
+            [negatives / positives], dtype=torch.float32, device=device
         )
     return weights
 
@@ -54,6 +59,9 @@ def classification_metrics(rows):
         "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0,
         "positive_rate": (tp + fp) / len(rows),
         "auc": auc,
+        "probability_min": min(row["probability"] for row in rows),
+        "probability_max": max(row["probability"] for row in rows),
+        "probability_mean": sum(row["probability"] for row in rows) / len(rows),
         "tp": tp,
         "tn": tn,
         "fp": fp,
@@ -95,7 +103,7 @@ def format_metrics(metrics):
     keys = (
         "loss", "balanced_loss", "accuracy", "balanced_accuracy",
         "precision", "recall", "f1", "positive_rate",
-        "auc",
+        "auc", "probability_min", "probability_max", "probability_mean",
     )
     return " ".join(f"{key}={metrics[key]:.4f}" for key in keys)
 
@@ -150,6 +158,7 @@ def main():
         args.hidden_dim,
         args.heads,
         args.dropout,
+        normalize_inputs=True,
     ).to(device)
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=args.lr, weight_decay=args.weight_decay

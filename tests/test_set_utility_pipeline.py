@@ -8,6 +8,7 @@ import torch
 
 from agent.agent import Agent
 from utility.model import SetUtilityModel
+from utility.train import operation_pos_weights
 from utility.write_decision_data import build_write_text_records
 
 
@@ -70,6 +71,28 @@ class FakeController:
 
 
 class SetUtilityModelTests(unittest.TestCase):
+    def test_operation_class_weights_balance_majority_positive_labels(self):
+        records = (
+            [{"operation": 0, "label": 1}] * 4
+            + [{"operation": 0, "label": 0}]
+            + [{"operation": 1, "label": 1}]
+            + [{"operation": 1, "label": 0}] * 3
+        )
+        weights = operation_pos_weights(records, torch.device("cpu"))
+        self.assertAlmostEqual(weights[0].item(), 0.25)
+        self.assertAlmostEqual(weights[1].item(), 3.0)
+
+    def test_projected_embeddings_match_operation_embedding_scale(self):
+        torch.manual_seed(7)
+        model = SetUtilityModel(1030, hidden_dim=24, num_heads=4, dropout=0.0)
+        embeddings = torch.randn(8, 3, 1030)
+        embeddings[..., :-6] = torch.nn.functional.normalize(
+            embeddings[..., :-6], dim=-1
+        )
+        projected = model._project(embeddings)
+        variance = projected.var(dim=-1, unbiased=False).mean().item()
+        self.assertAlmostEqual(variance, 1.0, places=4)
+
     def test_selected_set_is_permutation_invariant(self):
         torch.manual_seed(7)
         model = SetUtilityModel(14, hidden_dim=24, num_heads=4, dropout=0.0).eval()

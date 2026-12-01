@@ -8,7 +8,11 @@ import torch
 
 from agent.agent import Agent
 from utility.model import SetUtilityModel
-from utility.train import operation_pos_weights
+from utility.train import (
+    best_balanced_threshold,
+    operation_pos_weights,
+    retrieval_group_id,
+)
 from utility.write_decision_data import build_write_text_records
 
 
@@ -71,6 +75,32 @@ class FakeController:
 
 
 class SetUtilityModelTests(unittest.TestCase):
+    def test_balanced_threshold_is_selected_from_validation_scores(self):
+        rows = [
+            {"label": 1, "probability": 0.45},
+            {"label": 1, "probability": 0.40},
+            {"label": 0, "probability": 0.35},
+            {"label": 0, "probability": 0.10},
+        ]
+        self.assertEqual(best_balanced_threshold(rows), 0.40)
+
+    def test_sample42_retrieval_records_recover_stage_group(self):
+        record = {
+            "operation": 1,
+            "case_id": "conv-42:RETRIEVE:17:2:D4:8-1",
+        }
+        self.assertEqual(
+            retrieval_group_id(record), "conv-42:RETRIEVE:17:2"
+        )
+
+    def test_explicit_retrieval_group_takes_precedence(self):
+        record = {
+            "operation": 1,
+            "case_id": "legacy:value",
+            "group_id": "question:3:stage:1",
+        }
+        self.assertEqual(retrieval_group_id(record), "question:3:stage:1")
+
     def test_operation_class_weights_balance_majority_positive_labels(self):
         records = (
             [{"operation": 0, "label": 1}] * 4

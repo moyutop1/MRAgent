@@ -84,8 +84,18 @@ python -m utility.build_sample42_data \
 python -m utility.train \
   --data data/utility/sample42/conv-42_set_utility.pt \
   --output checkpoints/sample42_set_utility.pt \
-  --hidden_dim 384 --heads 6 --epochs 12 --accumulate 16
+  --hidden_dim 384 --heads 6 --epochs 12 --accumulate 16 \
+  --task joint --rank_weight 1.0
 ```
+
+RETRIEVE examples from the same question and selection stage are trained as a
+candidate group. The objective combines class-balanced binary loss with a
+groupwise ranking loss, while joint mode gives WRITE and RETRIEVE equal weight
+per optimization step. To fine-tune an existing normalized checkpoint only for
+retrieval, pass `--task retrieve --init_checkpoint <checkpoint>` and write the
+result to a new checkpoint path. The validation split also calibrates the
+retrieval threshold stored in the checkpoint; leave `RETRIEVE_THRESHOLD` unset
+to use it during inference.
 
 The builder caches question-key extraction in
 `data/utility/sample42/conv-42_question_keys.jsonl`, so an interrupted run

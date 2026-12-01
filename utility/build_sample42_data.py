@@ -171,6 +171,7 @@ def retrieval_examples(
                 case_id = f"{sample_id}:RETRIEVE:{qa_index}:{stage}:{candidate['node_id']}"
                 tensors.append({
                     "operation": 1,
+                    "group_id": f"{sample_id}:RETRIEVE:{qa_index}:{stage}",
                     "candidate": candidate_features[candidate_index][None],
                     "selected": candidate_features[selected_indices],
                     "context": context,
@@ -203,6 +204,7 @@ def retrieval_examples(
                 case_id = f"{sample_id}:RETRIEVE:{qa_index}:0:{candidate['node_id']}"
                 tensors.append({
                     "operation": 1,
+                    "group_id": f"{sample_id}:RETRIEVE:{qa_index}:0",
                     "candidate": candidate_features[candidate_index][None],
                     "selected": np.empty((0, candidate_features.shape[1]), np.float32),
                     "context": context,

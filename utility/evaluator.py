@@ -63,6 +63,7 @@ class UnifiedUtilityEvaluator:
         self.model = SetUtilityModel(**model_config).to(self.device)
         self.model.load_state_dict(checkpoint["model_state"])
         self.model.eval()
+        self.retrieve_threshold = checkpoint.get("threshold", 0.5)
 
     def _features(self, texts, times):
         semantic = get_embeddings(texts)
@@ -87,6 +88,8 @@ class UnifiedUtilityEvaluator:
     def select_retrieval(self, question, candidates, coarse_context, threshold):
         if not candidates:
             return [], []
+        if threshold is None:
+            threshold = self.retrieve_threshold
         context_texts = [f"question: {question}"]
         for item in coarse_context["keys_candidates"]:
             context_texts.extend(

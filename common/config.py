@@ -20,7 +20,11 @@ parser.add_argument("--retrieval_only", action="store_true")
 parser.add_argument("--dump_candidates", action="store_true")
 parser.add_argument("--utility_checkpoint", default=os.getenv("UTILITY_CHECKPOINT", "checkpoints/set_utility.pt"))
 parser.add_argument("--write_threshold", type=float, default=float(os.getenv("WRITE_THRESHOLD", "0.5")))
-parser.add_argument("--retrieve_threshold", type=float, default=float(os.getenv("RETRIEVE_THRESHOLD", "0.5")))
+retrieve_threshold = os.getenv("RETRIEVE_THRESHOLD")
+parser.add_argument(
+    "--retrieve_threshold", type=float,
+    default=float(retrieve_threshold) if retrieve_threshold is not None else None,
+)
 args, _ = parser.parse_known_args()
 
 OPENROUTER_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")

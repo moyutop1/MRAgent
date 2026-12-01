@@ -1,5 +1,4 @@
 import argparse
-import math
 import random
 from collections import Counter
 from pathlib import Path
@@ -21,7 +20,7 @@ def forward_record(model, record, device):
 
 def operation_pos_weights(records, device):
     weights = {}
-    for operation in (0, 1):
+    for operation in sorted({record["operation"] for record in records}):
         labels = [record["label"] for record in records if record["operation"] == operation]
         positives = sum(labels)
         negatives = len(labels) - positives
@@ -34,6 +33,73 @@ def operation_pos_weights(records, device):
             [negatives / positives], dtype=torch.float32, device=device
         )
     return weights
+
+
+def retrieval_group_id(record):
+    if record["operation"] != 1:
+        return None
+    if record.get("group_id"):
+        return record["group_id"]
+    parts = record["case_id"].split(":")
+    retrieve_index = parts.index("RETRIEVE")
+    if retrieve_index == 0:
+        # Older general-LoCoMo records do not encode the selection stage and
+        # therefore cannot safely be grouped: their selected sets differ.
+        return None
+    if len(parts) <= retrieve_index + 2:
+        raise ValueError(f"Malformed RETRIEVE case_id: {record['case_id']}")
+    return ":".join(parts[:retrieve_index + 3])
+
+
+def retrieval_groups(records):
+    grouped = {}
+    ungrouped = []
+    for record in records:
+        group_id = retrieval_group_id(record)
+        if group_id is None:
+            ungrouped.append([record])
+        else:
+            grouped.setdefault(group_id, []).append(record)
+    return list(grouped.values()) + ungrouped
+
+
+def forward_retrieval_group(model, group, device):
+    candidates = torch.cat([
+        torch.as_tensor(record["candidate"], device=device) for record in group
+    ]).unsqueeze(0)
+    first = group[0]
+    return model.score_candidates(
+        candidates,
+        torch.as_tensor(first["selected"], device=device).unsqueeze(0),
+        torch.as_tensor(first["context"], device=device).unsqueeze(0),
+        torch.ones(1, dtype=torch.long, device=device),
+    ).squeeze(0)
+
+
+def retrieval_group_loss(model, group, device, pos_weight, rank_weight):
+    logits = forward_retrieval_group(model, group, device)
+    labels = torch.tensor(
+        [record["label"] for record in group], dtype=torch.float32, device=device
+    )
+    pointwise = F.binary_cross_entropy_with_logits(
+        logits, labels, pos_weight=pos_weight
+    )
+    positive_indices = labels.nonzero().flatten()
+    if rank_weight == 0 or len(group) < 2 or positive_indices.numel() != 1:
+        return pointwise, pointwise.detach(), None
+    ranking = F.cross_entropy(
+        logits.unsqueeze(0), positive_indices.to(dtype=torch.long)
+    )
+    return pointwise + rank_weight * ranking, pointwise.detach(), ranking.detach()
+
+
+def repeated_shuffle(items, length):
+    result = []
+    while len(result) < length:
+        cycle = list(items)
+        random.shuffle(cycle)
+        result.extend(cycle)
+    return result[:length]
 
 
 def classification_metrics(rows):
@@ -69,7 +135,50 @@ def classification_metrics(rows):
     }
 
 
-def evaluate(model, records, device, pos_weights):
+def best_balanced_threshold(rows):
+    positives = sum(row["label"] == 1 for row in rows)
+    negatives = len(rows) - positives
+    if positives == 0 or negatives == 0:
+        raise ValueError("Threshold selection requires both positive and negative labels")
+    candidates = [0.0] + sorted({row["probability"] for row in rows}) + [1.000001]
+    best_threshold = 0.5
+    best_key = (-1.0, float("-inf"))
+    for threshold in candidates:
+        true_positives = sum(
+            row["label"] == 1 and row["probability"] >= threshold for row in rows
+        )
+        true_negatives = sum(
+            row["label"] == 0 and row["probability"] < threshold for row in rows
+        )
+        balanced_accuracy = 0.5 * (
+            true_positives / positives + true_negatives / negatives
+        )
+        key = (balanced_accuracy, -abs(threshold - 0.5))
+        if key > best_key:
+            best_key = key
+            best_threshold = threshold
+    return best_threshold
+
+
+def retrieval_top1_accuracy(rows):
+    groups = {}
+    for row in rows:
+        if row["operation"] == 1 and row["group_id"] is not None:
+            groups.setdefault(row["group_id"], []).append(row)
+    eligible = [
+        group for group in groups.values()
+        if len(group) > 1 and sum(row["label"] for row in group) == 1
+    ]
+    if not eligible:
+        return None
+    correct = sum(
+        max(group, key=lambda row: row["probability"])["label"] == 1
+        for group in eligible
+    )
+    return correct / len(eligible)
+
+
+def evaluate(model, records, device, pos_weights, threshold=0.5):
     model.eval()
     rows = []
     with torch.inference_mode():
@@ -83,13 +192,21 @@ def evaluate(model, records, device, pos_weights):
                     logit, label, pos_weight=pos_weights[record["operation"]]
                 ).item(),
                 "label": record["label"],
-                "prediction": int(probability >= 0.5),
                 "probability": probability,
                 "operation": record["operation"],
+                "group_id": retrieval_group_id(record),
             })
+    if threshold is None:
+        threshold = best_balanced_threshold(rows)
+    for row in rows:
+        row["prediction"] = int(row["probability"] >= threshold)
     metrics = classification_metrics(rows)
+    metrics["threshold"] = threshold
     metrics["loss"] = sum(row["loss"] for row in rows) / len(rows)
     metrics["balanced_loss"] = sum(row["balanced_loss"] for row in rows) / len(rows)
+    top1 = retrieval_top1_accuracy(rows)
+    if top1 is not None:
+        metrics["retrieval_top1_accuracy"] = top1
     for operation, name in ((0, "write"), (1, "retrieve")):
         operation_rows = [row for row in rows if row["operation"] == operation]
         if operation_rows:
@@ -103,9 +220,12 @@ def format_metrics(metrics):
     keys = (
         "loss", "balanced_loss", "accuracy", "balanced_accuracy",
         "precision", "recall", "f1", "positive_rate",
-        "auc", "probability_min", "probability_max", "probability_mean",
+        "auc", "threshold", "probability_min", "probability_max", "probability_mean",
+        "retrieval_top1_accuracy",
     )
-    return " ".join(f"{key}={metrics[key]:.4f}" for key in keys)
+    return " ".join(
+        f"{key}={metrics[key]:.4f}" for key in keys if key in metrics
+    )
 
 
 def main():
@@ -119,6 +239,9 @@ def main():
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--weight_decay", type=float, default=1e-2)
     parser.add_argument("--accumulate", type=int, default=16)
+    parser.add_argument("--task", choices=("joint", "retrieve"), default="joint")
+    parser.add_argument("--rank_weight", type=float, default=1.0)
+    parser.add_argument("--init_checkpoint")
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
 
@@ -137,69 +260,148 @@ def main():
         validation_records = [record for record in records if record["sample_id"] in validation_samples]
         test_records = validation_records
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    pos_weights = operation_pos_weights(train_records, device)
     print("labels", Counter(
         (record.get("split", "unspecified"), record["operation"], record["label"])
         for record in records
     ))
-    print(
-        f"pos_weight WRITE={pos_weights[0].item():.4f} "
-        f"RETRIEVE={pos_weights[1].item():.4f}"
-    )
+    if args.task == "retrieve":
+        train_records = [record for record in train_records if record["operation"] == 1]
+        validation_records = [
+            record for record in validation_records if record["operation"] == 1
+        ]
+        test_records = [record for record in test_records if record["operation"] == 1]
+    if not train_records or not validation_records or not test_records:
+        raise ValueError(f"Task {args.task} has an empty train/validation/test split")
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    pos_weights = operation_pos_weights(train_records, device)
+    print("pos_weight " + " ".join(
+        f"{('WRITE', 'RETRIEVE')[operation]}={weight.item():.4f}"
+        for operation, weight in pos_weights.items()
+    ))
 
     write_records = [record for record in train_records if record["operation"] == 0]
     retrieve_records = [record for record in train_records if record["operation"] == 1]
-    write_repeats = math.ceil(len(retrieve_records) / len(write_records))
-    train_records = retrieve_records + write_records * write_repeats
+    if not retrieve_records:
+        raise ValueError("Training requires RETRIEVE records")
+    if args.task == "joint" and not write_records:
+        raise ValueError("Joint training requires WRITE records")
+    retrieve_units = retrieval_groups(retrieve_records)
+    ranked_units = sum(
+        len(group) > 1 and sum(record["label"] for record in group) == 1
+        for group in retrieve_units
+    )
+    print(
+        f"training task={args.task} write_records={len(write_records)} "
+        f"retrieve_records={len(retrieve_records)} retrieve_groups={len(retrieve_units)} "
+        f"ranked_groups={ranked_units} rank_weight={args.rank_weight:.4f}"
+    )
 
-    model = SetUtilityModel(
-        train_records[0]["candidate"].shape[1],
-        args.hidden_dim,
-        args.heads,
-        args.dropout,
-        normalize_inputs=True,
-    ).to(device)
+    input_dim = train_records[0]["candidate"].shape[1]
+    if args.init_checkpoint:
+        initial = torch.load(args.init_checkpoint, map_location=device, weights_only=False)
+        model_config = dict(initial["config"])
+        if model_config["input_dim"] != input_dim:
+            raise ValueError(
+                f"Checkpoint input_dim={model_config['input_dim']} but data input_dim={input_dim}"
+            )
+        if not model_config.get("normalize_inputs", False):
+            raise ValueError("Refusing to fine-tune a pre-normalization checkpoint")
+        model = SetUtilityModel(**model_config).to(device)
+        model.load_state_dict(initial["model_state"])
+        print(f"initialized model from {args.init_checkpoint}")
+    else:
+        model = SetUtilityModel(
+            input_dim,
+            args.hidden_dim,
+            args.heads,
+            args.dropout,
+            normalize_inputs=True,
+        ).to(device)
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=args.lr, weight_decay=args.weight_decay
     )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    best_loss = float("inf")
+    best_validation = (float("-inf"), float("-inf"), float("-inf"))
     for epoch in range(1, args.epochs + 1):
-        random.shuffle(train_records)
+        if args.task == "joint":
+            epoch_steps = max(len(write_records), len(retrieve_units))
+            epoch_writes = repeated_shuffle(write_records, epoch_steps)
+            epoch_retrievals = repeated_shuffle(retrieve_units, epoch_steps)
+        else:
+            epoch_steps = len(retrieve_units)
+            epoch_writes = [None] * epoch_steps
+            epoch_retrievals = repeated_shuffle(retrieve_units, epoch_steps)
         model.train()
         optimizer.zero_grad()
         epoch_loss = 0.0
-        for step, record in enumerate(train_records, start=1):
-            label = torch.tensor([record["label"]], dtype=torch.float32, device=device)
-            loss = F.binary_cross_entropy_with_logits(
-                forward_record(model, record, device),
-                label,
-                pos_weight=pos_weights[record["operation"]],
+        epoch_pointwise = 0.0
+        epoch_ranking = 0.0
+        ranking_steps = 0
+        for step, (write_record, retrieve_group) in enumerate(
+            zip(epoch_writes, epoch_retrievals), start=1
+        ):
+            losses = []
+            if write_record is not None:
+                label = torch.tensor(
+                    [write_record["label"]], dtype=torch.float32, device=device
+                )
+                write_loss = F.binary_cross_entropy_with_logits(
+                    forward_record(model, write_record, device),
+                    label,
+                    pos_weight=pos_weights[0],
+                )
+                losses.append(write_loss)
+            retrieve_loss, pointwise, ranking = retrieval_group_loss(
+                model, retrieve_group, device, pos_weights[1], args.rank_weight
             )
+            losses.append(retrieve_loss)
+            loss = torch.stack(losses).mean()
             epoch_loss += loss.item()
+            epoch_pointwise += pointwise.item()
+            if ranking is not None:
+                epoch_ranking += ranking.item()
+                ranking_steps += 1
             (loss / args.accumulate).backward()
-            if step % args.accumulate == 0 or step == len(train_records):
+            if step % args.accumulate == 0 or step == epoch_steps:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
                 optimizer.zero_grad()
-        validation = evaluate(model, validation_records, device, pos_weights)
+        validation = evaluate(
+            model, validation_records, device, pos_weights, threshold=None
+        )
         print(
-            f"epoch={epoch} train_balanced_loss={epoch_loss / len(train_records):.4f} "
+            f"epoch={epoch} train_loss={epoch_loss / epoch_steps:.4f} "
+            f"retrieve_bce={epoch_pointwise / epoch_steps:.4f} "
+            f"retrieve_rank={epoch_ranking / max(1, ranking_steps):.4f} "
             + format_metrics(validation)
         )
-        if validation["balanced_loss"] < best_loss:
-            best_loss = validation["balanced_loss"]
+        selection_key = (
+            validation["balanced_accuracy"],
+            validation["auc"],
+            -validation["balanced_loss"],
+        )
+        if selection_key > best_validation:
+            best_validation = selection_key
             torch.save({
                 "config": model.checkpoint_config(),
                 "model_state": model.state_dict(),
                 "validation": validation,
+                "threshold": validation["threshold"],
+                "training": {
+                    "task": args.task,
+                    "rank_weight": args.rank_weight,
+                    "init_checkpoint": args.init_checkpoint,
+                },
             }, output)
 
     checkpoint = torch.load(output, map_location=device, weights_only=False)
     model.load_state_dict(checkpoint["model_state"])
-    test = evaluate(model, test_records, device, pos_weights)
+    test = evaluate(
+        model, test_records, device, pos_weights,
+        threshold=checkpoint.get("threshold", 0.5),
+    )
     print("test " + format_metrics(test))
 
 

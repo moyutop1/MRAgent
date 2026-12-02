@@ -97,6 +97,39 @@ result to a new checkpoint path. The validation split also calibrates the
 retrieval threshold stored in the checkpoint; leave `RETRIEVE_THRESHOLD` unset
 to use it during inference.
 
+### Zero-shot GS1 retrieval utility experiment
+
+GS1 requires PyTorch 2.9.1 and Transformers 5.3.0, while the main MRAgent
+environment intentionally uses Transformers 4.x. Keep GS1 in its own official
+environment:
+
+```bash
+cd ..
+git clone https://github.com/bigai-nlco/GS1.git
+cd GS1
+python -m pip install uv
+uv sync --locked --extra cuda
+cd ../MRAgent
+```
+
+Evaluate the open GS1 decision head directly on the existing RETRIEVE metadata.
+The run is resumable, calibrates one threshold on validation, and reports test
+classification metrics plus candidate-group Top-1 accuracy:
+
+```bash
+../GS1/.venv/bin/python -m utility.evaluate_gs1 \
+  --metadata data/utility/sample42/conv-42_utility_examples.jsonl \
+  --output result/utility/conv-42_gs1-2b_retrieve.jsonl \
+  --model bigai/GS1-2B \
+  --device cuda:0 \
+  --precision bf16
+```
+
+`GS1-2B` is the safe default for a 24 GB RTX 4090. `GS1-4B` has higher public
+retrieval/classification scores but is close to the card's 24 GB allocation
+boundary, so try it only after the 2B pipeline succeeds. The evaluator never
+places `label`, `gold_evidence`, or gold origins in the GS1 state.
+
 The builder caches question-key extraction in
 `data/utility/sample42/conv-42_question_keys.jsonl`, so an interrupted run
 resumes without repeating completed LLM calls. Fixed route results are likewise

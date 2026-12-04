@@ -84,11 +84,21 @@ def retrieval_group_loss(model, group, device, pos_weight, rank_weight):
     pointwise = F.binary_cross_entropy_with_logits(
         logits, labels, pos_weight=pos_weight
     )
-    positive_indices = labels.nonzero().flatten()
-    if rank_weight == 0 or len(group) < 2 or positive_indices.numel() != 1:
+    positive_mask = labels.bool()
+    positive_count = int(positive_mask.sum().item())
+    negative_count = len(group) - positive_count
+    if (
+        rank_weight == 0
+        or len(group) < 2
+        or positive_count == 0
+        or negative_count == 0
+    ):
         return pointwise, pointwise.detach(), None
-    ranking = F.cross_entropy(
-        logits.unsqueeze(0), positive_indices.to(dtype=torch.long)
+    # Multiple remaining gold candidates can all be valid next selections.
+    # Minimize the negative log of their combined softmax probability mass.
+    ranking = (
+        torch.logsumexp(logits, dim=0)
+        - torch.logsumexp(logits[positive_mask], dim=0)
     )
     return pointwise + rank_weight * ranking, pointwise.detach(), ranking.detach()
 
@@ -165,10 +175,11 @@ def retrieval_top1_accuracy(rows):
     for row in rows:
         if row["operation"] == 1 and row["group_id"] is not None:
             groups.setdefault(row["group_id"], []).append(row)
-    eligible = [
-        group for group in groups.values()
-        if len(group) > 1 and sum(row["label"] for row in group) == 1
-    ]
+    eligible = []
+    for group in groups.values():
+        positives = sum(row["label"] for row in group)
+        if len(group) > 1 and 0 < positives < len(group):
+            eligible.append(group)
     if not eligible:
         return None
     correct = sum(
@@ -288,13 +299,27 @@ def main():
         raise ValueError("Joint training requires WRITE records")
     retrieve_units = retrieval_groups(retrieve_records)
     ranked_units = sum(
-        len(group) > 1 and sum(record["label"] for record in group) == 1
+        len(group) > 1
+        and 0 < sum(record["label"] for record in group) < len(group)
         for group in retrieve_units
+    )
+    multi_positive_units = sum(
+        sum(record["label"] for record in group) > 1
+        for group in retrieve_units
+    )
+    terminal_units = sum(
+        not any(record["label"] for record in group)
+        for group in retrieve_units
+    )
+    group_schemas = Counter(
+        record.get("group_schema", "legacy") for record in retrieve_records
     )
     print(
         f"training task={args.task} write_records={len(write_records)} "
         f"retrieve_records={len(retrieve_records)} retrieve_groups={len(retrieve_units)} "
-        f"ranked_groups={ranked_units} rank_weight={args.rank_weight:.4f}"
+        f"ranked_groups={ranked_units} multi_positive_groups={multi_positive_units} "
+        f"terminal_groups={terminal_units} rank_weight={args.rank_weight:.4f} "
+        f"group_schemas={dict(group_schemas)}"
     )
 
     input_dim = train_records[0]["candidate"].shape[1]
@@ -323,7 +348,9 @@ def main():
     )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    best_validation = (float("-inf"), float("-inf"), float("-inf"))
+    best_validation = (
+        float("-inf"), float("-inf"), float("-inf"), float("-inf")
+    )
     for epoch in range(1, args.epochs + 1):
         if args.task == "joint":
             epoch_steps = max(len(write_records), len(retrieve_units))
@@ -378,8 +405,9 @@ def main():
             + format_metrics(validation)
         )
         selection_key = (
-            validation["balanced_accuracy"],
+            validation.get("retrieval_top1_accuracy", float("-inf")),
             validation["auc"],
+            validation["balanced_accuracy"],
             -validation["balanced_loss"],
         )
         if selection_key > best_validation:
@@ -393,6 +421,7 @@ def main():
                     "task": args.task,
                     "rank_weight": args.rank_weight,
                     "init_checkpoint": args.init_checkpoint,
+                    "group_schemas": dict(group_schemas),
                 },
             }, output)
 

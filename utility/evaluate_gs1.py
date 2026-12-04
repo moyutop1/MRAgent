@@ -143,10 +143,11 @@ def group_top1(rows):
     groups = {}
     for row in rows:
         groups.setdefault(row["group_id"], []).append(row)
-    eligible = [
-        group for group in groups.values()
-        if len(group) > 1 and sum(row["label"] for row in group) == 1
-    ]
+    eligible = []
+    for group in groups.values():
+        positives = sum(row["label"] for row in group)
+        if len(group) > 1 and 0 < positives < len(group):
+            eligible.append(group)
     if not eligible:
         return None
     return sum(

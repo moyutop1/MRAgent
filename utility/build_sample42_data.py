@@ -14,6 +14,7 @@ from llm.rag_utils import get_embeddings
 from memory.controller import MemoryController
 from memory.system import MemorySystem
 from utility.evaluator import node_text, temporal_features
+from utility.retrieval_groups import greedy_retrieval_stages
 from utility.write_decision_data import build_write_examples
 
 
@@ -90,9 +91,8 @@ def build_memory(agent, raw_text, rewrite_path, keyword_path):
 
 def retrieval_examples(
     agent, sample_id, indexed_questions, question_embeddings, question_keys,
-    splits, negative_ratio, seed, candidate_routes, candidate_output,
+    splits, candidate_routes, candidate_output,
 ):
-    rng = random.Random(seed)
     tensors = []
     metadata = []
     coverage = Counter()
@@ -159,21 +159,28 @@ def retrieval_examples(
             reverse=True,
         )
 
-        selected_indices = []
-        for stage, positive_index in enumerate(positive_indices):
-            stage_negatives = negative_indices[
-                stage * negative_ratio:(stage + 1) * negative_ratio
+        for stage_group in greedy_retrieval_stages(
+            positive_indices, negative_indices
+        ):
+            stage = stage_group["stage"]
+            group_id = f"{sample_id}:RETRIEVE:{qa_index}:{stage}"
+            selected_indices = list(stage_group["selected_indices"])
+            selected_features = candidate_features[selected_indices]
+            selected_node_ids = [
+                candidates[index]["node_id"] for index in selected_indices
             ]
-            state_indices = [positive_index] + stage_negatives
-            for candidate_index in state_indices:
-                label = int(candidate_index == positive_index)
+            positive_set = stage_group["positive_indices"]
+            for candidate_index in stage_group["candidate_indices"]:
+                label = int(candidate_index in positive_set)
                 candidate = candidates[candidate_index]
                 case_id = f"{sample_id}:RETRIEVE:{qa_index}:{stage}:{candidate['node_id']}"
                 tensors.append({
                     "operation": 1,
-                    "group_id": f"{sample_id}:RETRIEVE:{qa_index}:{stage}",
+                    "group_id": group_id,
+                    "group_schema": "remaining-positives-all-negatives-v2",
+                    "terminal_group": stage_group["terminal"],
                     "candidate": candidate_features[candidate_index][None],
-                    "selected": candidate_features[selected_indices],
+                    "selected": selected_features,
                     "context": context,
                     "label": label,
                     "split": split,
@@ -183,46 +190,16 @@ def retrieval_examples(
                 metadata.append({
                     "case_id": case_id,
                     "operation": "RETRIEVE",
+                    "group_id": group_id,
+                    "group_schema": "remaining-positives-all-negatives-v2",
+                    "terminal_group": stage_group["terminal"],
                     "split": split,
                     "label": label,
                     "qa_index": qa_index,
                     "category": question["category"],
                     "question": query,
                     "candidate": candidate,
-                    "selected_node_ids": [
-                        candidates[index]["node_id"] for index in selected_indices
-                    ],
-                    "keys_candidates": coarse_context["keys_candidates"],
-                    "similar_topic": coarse_context["similar_topic"],
-                    "personal_routes": personal_routes,
-                    "gold_evidence": sorted(gold),
-                })
-            selected_indices.append(positive_index)
-        if not positive_indices:
-            for candidate_index in negative_indices[:negative_ratio]:
-                candidate = candidates[candidate_index]
-                case_id = f"{sample_id}:RETRIEVE:{qa_index}:0:{candidate['node_id']}"
-                tensors.append({
-                    "operation": 1,
-                    "group_id": f"{sample_id}:RETRIEVE:{qa_index}:0",
-                    "candidate": candidate_features[candidate_index][None],
-                    "selected": np.empty((0, candidate_features.shape[1]), np.float32),
-                    "context": context,
-                    "label": 0,
-                    "split": split,
-                    "sample_id": sample_id,
-                    "case_id": case_id,
-                })
-                metadata.append({
-                    "case_id": case_id,
-                    "operation": "RETRIEVE",
-                    "split": split,
-                    "label": 0,
-                    "qa_index": qa_index,
-                    "category": question["category"],
-                    "question": query,
-                    "candidate": candidate,
-                    "selected_node_ids": [],
+                    "selected_node_ids": selected_node_ids,
                     "keys_candidates": coarse_context["keys_candidates"],
                     "similar_topic": coarse_context["similar_topic"],
                     "personal_routes": personal_routes,
@@ -238,12 +215,20 @@ def main():
     parser.add_argument("--sample", default="conv-42")
     parser.add_argument("--exclude_categories", default="5")
     parser.add_argument("--output_dir", default="data/utility/sample42")
-    parser.add_argument("--negative_ratio", type=int, default=4)
+    parser.add_argument(
+        "--negative_ratio", type=int, default=None,
+        help="Deprecated and ignored; every retrieval group now uses all negatives.",
+    )
     parser.add_argument("--decision_dir")
     parser.add_argument("--write_target_drops", type=int, default=155)
     parser.add_argument("--contradiction_keeps", type=int, default=40)
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
+    if args.negative_ratio is not None:
+        print(
+            "warning: --negative_ratio is deprecated and ignored; "
+            "all retrieval negatives are included"
+        )
 
     _, questions, _, raw_texts = get_data("locomo", args.dataset)
     excluded = {value.strip() for value in args.exclude_categories.split(",") if value.strip()}
@@ -297,8 +282,7 @@ def main():
     with candidate_path.open("a", encoding="utf-8") as candidate_output:
         retrieve_tensors, retrieve_metadata, coverage = retrieval_examples(
             agent, args.sample, indexed_questions, question_embeddings,
-            question_keys, splits, args.negative_ratio, args.seed,
-            candidate_routes, candidate_output,
+            question_keys, splits, candidate_routes, candidate_output,
         )
     tensors = write_tensors + retrieve_tensors
     metadata_path = output_dir / f"{args.sample}_utility_examples.jsonl"

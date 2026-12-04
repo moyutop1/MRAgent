@@ -89,13 +89,22 @@ python -m utility.train \
 ```
 
 RETRIEVE examples from the same question and selection stage are trained as a
-candidate group. The objective combines class-balanced binary loss with a
-groupwise ranking loss, while joint mode gives WRITE and RETRIEVE equal weight
-per optimization step. To fine-tune an existing normalized checkpoint only for
-retrieval, pass `--task retrieve --init_checkpoint <checkpoint>` and write the
-result to a new checkpoint path. The validation split also calibrates the
-retrieval threshold stored in the checkpoint; leave `RETRIEVE_THRESHOLD` unset
-to use it during inference.
+candidate group. Every stage contains all remaining gold candidates and all
+negative candidates, matching the candidate pool seen by greedy online
+retrieval. Once every gold candidate has been selected, an all-negative
+terminal group teaches the model to stop. The objective combines
+class-balanced binary loss with a multi-positive listwise ranking loss, while
+joint mode gives WRITE and RETRIEVE equal weight per optimization step.
+
+Re-run `utility.build_sample42_data` after pulling changes to regenerate the
+`.pt` and metadata files with this group schema. `--negative_ratio` is retained
+only for command compatibility and is ignored. To fine-tune an existing
+normalized checkpoint only for retrieval, pass `--task retrieve` with
+`--init_checkpoint <checkpoint>` and write the result to a new checkpoint path.
+Checkpoint selection prioritizes validation retrieval Top-1, then AUC and
+balanced accuracy. The validation split also calibrates the retrieval threshold
+stored in the checkpoint; leave `RETRIEVE_THRESHOLD` unset to use it during
+inference.
 
 ### Zero-shot GS1 retrieval utility experiment
 

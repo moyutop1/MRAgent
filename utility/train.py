@@ -1,4 +1,5 @@
 import argparse
+import json
 import random
 from collections import Counter
 from pathlib import Path
@@ -7,6 +8,10 @@ import torch
 from torch.nn import functional as F
 
 from utility.model import SetUtilityModel
+from utility.retrieval_metrics import (
+    best_group_threshold,
+    grouped_retrieval_metrics,
+)
 
 
 def forward_record(model, record, device):
@@ -76,30 +81,42 @@ def forward_retrieval_group(model, group, device):
     ).squeeze(0)
 
 
-def retrieval_group_loss(model, group, device, pos_weight, rank_weight):
+def retrieval_group_loss(
+    model, group, device, rank_weight, hard_negative_k, rank_margin,
+):
     logits = forward_retrieval_group(model, group, device)
     labels = torch.tensor(
         [record["label"] for record in group], dtype=torch.float32, device=device
     )
-    pointwise = F.binary_cross_entropy_with_logits(
-        logits, labels, pos_weight=pos_weight
-    )
     positive_mask = labels.bool()
-    positive_count = int(positive_mask.sum().item())
-    negative_count = len(group) - positive_count
+    negative_mask = ~positive_mask
+    positive_logits = logits[positive_mask]
+    negative_logits = logits[negative_mask]
+    if hard_negative_k and negative_logits.numel() > hard_negative_k:
+        hard_negatives = torch.topk(negative_logits, hard_negative_k).values
+    else:
+        hard_negatives = negative_logits
+
+    class_losses = []
+    if positive_logits.numel():
+        class_losses.append(F.softplus(-positive_logits).mean())
+    if hard_negatives.numel():
+        class_losses.append(F.softplus(hard_negatives).mean())
+    pointwise = torch.stack(class_losses).mean()
     if (
         rank_weight == 0
-        or len(group) < 2
-        or positive_count == 0
-        or negative_count == 0
+        or positive_logits.numel() == 0
+        or hard_negatives.numel() == 0
     ):
         return pointwise, pointwise.detach(), None
-    # Multiple remaining gold candidates can all be valid next selections.
-    # Minimize the negative log of their combined softmax probability mass.
-    ranking = (
-        torch.logsumexp(logits, dim=0)
-        - torch.logsumexp(logits[positive_mask], dim=0)
-    )
+    # Every remaining gold candidate must outrank the hardest current
+    # negatives. Unlike a summed positive softmax mass, this cannot be solved
+    # by assigning all probability to only one easy positive.
+    ranking = F.softplus(
+        rank_margin
+        - positive_logits.unsqueeze(1)
+        + hard_negatives.unsqueeze(0)
+    ).mean()
     return pointwise + rank_weight * ranking, pointwise.detach(), ranking.detach()
 
 
@@ -170,60 +187,70 @@ def best_balanced_threshold(rows):
     return best_threshold
 
 
-def retrieval_top1_accuracy(rows):
-    groups = {}
-    for row in rows:
-        if row["operation"] == 1 and row["group_id"] is not None:
-            groups.setdefault(row["group_id"], []).append(row)
-    eligible = []
-    for group in groups.values():
-        positives = sum(row["label"] for row in group)
-        if len(group) > 1 and 0 < positives < len(group):
-            eligible.append(group)
-    if not eligible:
-        return None
-    correct = sum(
-        max(group, key=lambda row: row["probability"])["label"] == 1
-        for group in eligible
-    )
-    return correct / len(eligible)
-
-
-def evaluate(model, records, device, pos_weights, threshold=0.5):
+def evaluate(model, records, device, threshold=0.5, return_rows=False):
     model.eval()
     rows = []
     with torch.inference_mode():
-        for record in records:
-            label = torch.tensor([record["label"]], dtype=torch.float32, device=device)
+        retrieval_records = [record for record in records if record["operation"] == 1]
+        for group in retrieval_groups(retrieval_records):
+            logits = forward_retrieval_group(model, group, device)
+            labels = torch.tensor(
+                [record["label"] for record in group],
+                dtype=torch.float32, device=device,
+            )
+            losses = F.binary_cross_entropy_with_logits(
+                logits, labels, reduction="none"
+            )
+            probabilities = torch.sigmoid(logits)
+            for record, loss, probability in zip(group, losses, probabilities):
+                rows.append({
+                    "loss": loss.item(),
+                    "label": record["label"],
+                    "probability": probability.item(),
+                    "operation": record["operation"],
+                    "group_id": retrieval_group_id(record),
+                    "terminal_group": bool(record.get("terminal_group", False)),
+                    "case_id": record.get("case_id"),
+                })
+        for record in (record for record in records if record["operation"] != 1):
+            label = torch.tensor(
+                [record["label"]], dtype=torch.float32, device=device
+            )
             logit = forward_record(model, record, device)
-            probability = torch.sigmoid(logit).item()
             rows.append({
                 "loss": F.binary_cross_entropy_with_logits(logit, label).item(),
-                "balanced_loss": F.binary_cross_entropy_with_logits(
-                    logit, label, pos_weight=pos_weights[record["operation"]]
-                ).item(),
                 "label": record["label"],
-                "probability": probability,
+                "probability": torch.sigmoid(logit).item(),
                 "operation": record["operation"],
-                "group_id": retrieval_group_id(record),
+                "group_id": None,
+                "terminal_group": False,
+                "case_id": record.get("case_id"),
             })
     if threshold is None:
-        threshold = best_balanced_threshold(rows)
+        threshold = best_group_threshold(rows)
+        if threshold is None:
+            threshold = best_balanced_threshold(rows)
     for row in rows:
         row["prediction"] = int(row["probability"] >= threshold)
     metrics = classification_metrics(rows)
     metrics["threshold"] = threshold
     metrics["loss"] = sum(row["loss"] for row in rows) / len(rows)
-    metrics["balanced_loss"] = sum(row["balanced_loss"] for row in rows) / len(rows)
-    top1 = retrieval_top1_accuracy(rows)
-    if top1 is not None:
-        metrics["retrieval_top1_accuracy"] = top1
+    positive_losses = [row["loss"] for row in rows if row["label"] == 1]
+    negative_losses = [row["loss"] for row in rows if row["label"] == 0]
+    if positive_losses and negative_losses:
+        metrics["balanced_loss"] = 0.5 * (
+            sum(positive_losses) / len(positive_losses)
+            + sum(negative_losses) / len(negative_losses)
+        )
+    metrics.update(grouped_retrieval_metrics(rows, threshold))
     for operation, name in ((0, "write"), (1, "retrieve")):
         operation_rows = [row for row in rows if row["operation"] == operation]
         if operation_rows:
             operation_metrics = classification_metrics(operation_rows)
             for key in ("balanced_accuracy", "precision", "recall", "f1"):
                 metrics[f"{name}_{key}"] = operation_metrics[key]
+    if return_rows:
+        return metrics, rows
     return metrics
 
 
@@ -232,7 +259,9 @@ def format_metrics(metrics):
         "loss", "balanced_loss", "accuracy", "balanced_accuracy",
         "precision", "recall", "f1", "positive_rate",
         "auc", "threshold", "probability_min", "probability_max", "probability_mean",
-        "retrieval_top1_accuracy",
+        "retrieval_top1_accuracy", "retrieval_nonterminal_accuracy",
+        "retrieval_terminal_accuracy", "retrieval_group_balanced_accuracy",
+        "retrieval_group_accuracy",
     )
     return " ".join(
         f"{key}={metrics[key]:.4f}" for key in keys if key in metrics
@@ -252,9 +281,15 @@ def main():
     parser.add_argument("--accumulate", type=int, default=16)
     parser.add_argument("--task", choices=("joint", "retrieve"), default="joint")
     parser.add_argument("--rank_weight", type=float, default=1.0)
+    parser.add_argument("--hard_negative_k", type=int, default=32)
+    parser.add_argument("--rank_margin", type=float, default=1.0)
     parser.add_argument("--init_checkpoint")
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
+    if args.hard_negative_k < 0:
+        raise ValueError("--hard_negative_k must be non-negative")
+    if args.rank_margin < 0:
+        raise ValueError("--rank_margin must be non-negative")
 
     random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -284,19 +319,26 @@ def main():
     if not train_records or not validation_records or not test_records:
         raise ValueError(f"Task {args.task} has an empty train/validation/test split")
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    pos_weights = operation_pos_weights(train_records, device)
-    print("pos_weight " + " ".join(
-        f"{('WRITE', 'RETRIEVE')[operation]}={weight.item():.4f}"
-        for operation, weight in pos_weights.items()
-    ))
-
     write_records = [record for record in train_records if record["operation"] == 0]
     retrieve_records = [record for record in train_records if record["operation"] == 1]
     if not retrieve_records:
         raise ValueError("Training requires RETRIEVE records")
     if args.task == "joint" and not write_records:
         raise ValueError("Joint training requires WRITE records")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    pos_weights = operation_pos_weights(write_records, device) if write_records else {}
+    if pos_weights:
+        print("applied_pos_weight " + " ".join(
+            f"{('WRITE', 'RETRIEVE')[operation]}={weight.item():.4f}"
+            for operation, weight in pos_weights.items()
+        ))
+    retrieve_positives = sum(record["label"] for record in retrieve_records)
+    print(
+        "retrieval_record_ratio "
+        f"positives={retrieve_positives} "
+        f"negatives={len(retrieve_records) - retrieve_positives} "
+        "global_pos_weight=disabled"
+    )
     retrieve_units = retrieval_groups(retrieve_records)
     ranked_units = sum(
         len(group) > 1
@@ -319,6 +361,8 @@ def main():
         f"retrieve_records={len(retrieve_records)} retrieve_groups={len(retrieve_units)} "
         f"ranked_groups={ranked_units} multi_positive_groups={multi_positive_units} "
         f"terminal_groups={terminal_units} rank_weight={args.rank_weight:.4f} "
+        f"hard_negative_k={args.hard_negative_k} "
+        f"rank_margin={args.rank_margin:.4f} "
         f"group_schemas={dict(group_schemas)}"
     )
 
@@ -348,6 +392,9 @@ def main():
     )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    history_path = output.with_suffix(output.suffix + ".history.jsonl")
+    history_path.write_text("", encoding="utf-8")
+    history = []
     best_validation = (
         float("-inf"), float("-inf"), float("-inf"), float("-inf")
     )
@@ -381,7 +428,8 @@ def main():
                 )
                 losses.append(write_loss)
             retrieve_loss, pointwise, ranking = retrieval_group_loss(
-                model, retrieve_group, device, pos_weights[1], args.rank_weight
+                model, retrieve_group, device, args.rank_weight,
+                args.hard_negative_k, args.rank_margin,
             )
             losses.append(retrieve_loss)
             loss = torch.stack(losses).mean()
@@ -395,9 +443,19 @@ def main():
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
                 optimizer.zero_grad()
-        validation = evaluate(
-            model, validation_records, device, pos_weights, threshold=None
-        )
+        validation = evaluate(model, validation_records, device, threshold=None)
+        epoch_summary = {
+            "epoch": epoch,
+            "train_loss": epoch_loss / epoch_steps,
+            "retrieve_bce": epoch_pointwise / epoch_steps,
+            "retrieve_rank": epoch_ranking / max(1, ranking_steps),
+            "validation": validation,
+        }
+        history.append(epoch_summary)
+        with history_path.open("a", encoding="utf-8") as history_output:
+            history_output.write(
+                json.dumps(epoch_summary, ensure_ascii=False) + "\n"
+            )
         print(
             f"epoch={epoch} train_loss={epoch_loss / epoch_steps:.4f} "
             f"retrieve_bce={epoch_pointwise / epoch_steps:.4f} "
@@ -406,9 +464,11 @@ def main():
         )
         selection_key = (
             validation.get("retrieval_top1_accuracy", float("-inf")),
+            validation.get(
+                "retrieval_group_balanced_accuracy", float("-inf")
+            ),
             validation["auc"],
             validation["balanced_accuracy"],
-            -validation["balanced_loss"],
         )
         if selection_key > best_validation:
             best_validation = selection_key
@@ -417,9 +477,12 @@ def main():
                 "model_state": model.state_dict(),
                 "validation": validation,
                 "threshold": validation["threshold"],
+                "epoch": epoch,
                 "training": {
                     "task": args.task,
                     "rank_weight": args.rank_weight,
+                    "hard_negative_k": args.hard_negative_k,
+                    "rank_margin": args.rank_margin,
                     "init_checkpoint": args.init_checkpoint,
                     "group_schemas": dict(group_schemas),
                 },
@@ -427,11 +490,37 @@ def main():
 
     checkpoint = torch.load(output, map_location=device, weights_only=False)
     model.load_state_dict(checkpoint["model_state"])
-    test = evaluate(
-        model, test_records, device, pos_weights,
-        threshold=checkpoint.get("threshold", 0.5),
+    validation, validation_rows = evaluate(
+        model, validation_records, device,
+        threshold=checkpoint.get("threshold", 0.5), return_rows=True,
+    )
+    test, test_rows = evaluate(
+        model, test_records, device,
+        threshold=checkpoint.get("threshold", 0.5), return_rows=True,
     )
     print("test " + format_metrics(test))
+
+    metrics_path = output.with_suffix(output.suffix + ".metrics.json")
+    metrics_path.write_text(json.dumps({
+        "checkpoint": str(output),
+        "best_epoch": checkpoint.get("epoch"),
+        "training": checkpoint.get("training", {}),
+        "validation": validation,
+        "test": test,
+        "history": history,
+    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    predictions_path = output.with_suffix(output.suffix + ".predictions.jsonl")
+    with predictions_path.open("w", encoding="utf-8") as predictions_output:
+        for split, rows in (("validation", validation_rows), ("test", test_rows)):
+            for row in rows:
+                predictions_output.write(json.dumps({
+                    **row,
+                    "split": split,
+                }, ensure_ascii=False) + "\n")
+    print(f"history: {history_path}")
+    print(f"metrics: {metrics_path}")
+    print(f"predictions: {predictions_path}")
 
 
 if __name__ == "__main__":

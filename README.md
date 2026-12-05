@@ -101,10 +101,20 @@ Re-run `utility.build_sample42_data` after pulling changes to regenerate the
 only for command compatibility and is ignored. To fine-tune an existing
 normalized checkpoint only for retrieval, pass `--task retrieve` with
 `--init_checkpoint <checkpoint>` and write the result to a new checkpoint path.
-Checkpoint selection prioritizes validation retrieval Top-1, then AUC and
-balanced accuracy. The validation split also calibrates the retrieval threshold
-stored in the checkpoint; leave `RETRIEVE_THRESHOLD` unset to use it during
-inference.
+Checkpoint selection prioritizes validation retrieval Top-1, then group-level
+keep/stop accuracy, AUC, and balanced accuracy. Retrieval loss gives positive
+and hard-negative candidates equal weight within each group instead of using a
+record-level positive class weight. `--hard_negative_k` controls how many
+highest-scoring negatives receive pointwise and pairwise gradients, and
+`--rank_margin` applies to every remaining positive candidate rather than only
+the easiest positive.
+
+The validation split calibrates the retrieval threshold from group-level greedy
+decisions: non-terminal groups must select a positive candidate and terminal
+groups must stop. Leave `RETRIEVE_THRESHOLD` unset to use it during inference.
+Every training run automatically writes `<checkpoint>.history.jsonl`,
+`<checkpoint>.metrics.json`, and `<checkpoint>.predictions.jsonl`, so console
+redirection is optional.
 
 ### Zero-shot GS1 retrieval utility experiment
 

@@ -1,9 +1,37 @@
 import unittest
 
-from utility.retrieval_groups import greedy_retrieval_stages
+from utility.retrieval_groups import (
+    greedy_retrieval_stages,
+    stratified_question_splits,
+)
 
 
 class GreedyRetrievalStagesTest(unittest.TestCase):
+    def test_stratified_split_is_near_70_15_15_and_deterministic(self):
+        strata = {
+            ("conv-26", "1"): list(range(32)),
+            ("conv-41", "1"): list(range(32, 63)),
+        }
+
+        first = stratified_question_splits(strata, seed=7)
+        second = stratified_question_splits(strata, seed=7)
+
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 63)
+        self.assertEqual(
+            {split: list(first.values()).count(split) for split in set(first.values())},
+            {"train": 44, "validation": 10, "test": 9},
+        )
+        for indices in strata.values():
+            self.assertEqual(
+                {first[index] for index in indices},
+                {"train", "validation", "test"},
+            )
+
+    def test_stratified_split_rejects_too_small_stratum(self):
+        with self.assertRaisesRegex(ValueError, "at least three"):
+            stratified_question_splits({("conv", "category"): [0, 1]}, seed=7)
+
     def test_keeps_all_remaining_positives_and_all_negatives(self):
         stages = list(greedy_retrieval_stages([2, 5], [1, 3, 4]))
 

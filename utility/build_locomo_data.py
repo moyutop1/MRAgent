@@ -1,151 +1,248 @@
 import argparse
 import glob
 import json
-import random
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from data.get_data import get_data
 from llm.rag_utils import get_embeddings
-from utility.evaluator import node_text, temporal_features
+from utility.evaluator import temporal_features
+from utility.retrieval_groups import (
+    greedy_retrieval_stages,
+    stratified_question_splits,
+)
 
 
-def features(texts, times):
+ALLOWED_CANDIDATE_FIELDS = {
+    "node_id", "content", "origin", "conversation_time",
+}
+GROUP_SCHEMA = "remaining-positives-all-negatives-node-only-v3"
+
+
+def encode(texts, times):
     return np.concatenate((
         get_embeddings(texts), np.asarray(times, dtype=np.float32)
     ), axis=1).astype(np.float32)
 
 
-def gold_origins(questions):
-    return {
-        origin
-        for question in questions
-        for origin in question.get("evidence") or []
-    }
+def load_cases(patterns):
+    paths = [match for pattern in patterns for match in glob.glob(pattern)]
+    paths = list(dict.fromkeys(paths))
+    if not paths:
+        raise ValueError("No files matched --candidate_results")
+    cases = []
+    for path in paths:
+        with open(path, encoding="utf-8") as source:
+            cases.extend(json.loads(line) for line in source if line.strip())
+    return cases, paths
 
 
-def build_write_records(dataset_path):
-    conversations, questions, _, _ = get_data("locomo", dataset_path)
+def split_cases(cases, seed):
+    """Stratify questions by sample/category without splitting a candidate group."""
+    strata = defaultdict(list)
+    for index, case in enumerate(cases):
+        strata[(case["sample"], str(case.get("category")))].append(index)
+
+    splits = stratified_question_splits(strata, seed)
+
+    missing = set(range(len(cases))) - set(splits)
+    if missing:
+        raise ValueError(f"Cases missing a split: {sorted(missing)}")
+    return splits
+
+
+def validate_case(case, case_index):
+    candidates = case["retrieval"].get("candidates") or []
+    evidence = list(dict.fromkeys(case.get("evidence") or []))
+    if not candidates:
+        raise ValueError(f"Case {case_index} has no candidates")
+    if not evidence:
+        raise ValueError(f"Case {case_index} has no gold evidence")
+
+    origins = []
+    for candidate in candidates:
+        extra = set(candidate) - ALLOWED_CANDIDATE_FIELDS
+        if extra:
+            raise ValueError(
+                f"Case {case_index} candidate {candidate.get('node_id')} has "
+                f"forbidden fields: {sorted(extra)}"
+            )
+        if not str(candidate.get("content") or "").strip():
+            raise ValueError(f"Case {case_index} has an empty candidate content")
+        if not candidate.get("conversation_time"):
+            raise ValueError(
+                f"Case {case_index} candidate {candidate.get('node_id')} "
+                "has no conversation_time"
+            )
+        origins.append(candidate["origin"])
+
+    duplicate_origins = [
+        origin for origin, count in Counter(origins).items() if count > 1
+    ]
+    if duplicate_origins:
+        raise ValueError(
+            f"Case {case_index} has duplicate candidate origins: "
+            f"{duplicate_origins}"
+        )
+    missing_gold = set(evidence) - set(origins)
+    if missing_gold:
+        raise ValueError(
+            f"Case {case_index} is missing gold origins: {sorted(missing_gold)}"
+        )
+    return candidates, set(evidence)
+
+
+def build_retrieval_records(cases, splits):
     records = []
-    for sample_id, sessions in conversations.items():
-        gold = gold_origins(questions[sample_id])
-        selected = []
-        context = features(
-            ["operation: retain this raw session before rewriting"],
+    metadata = []
+    counters = Counter()
+
+    for case_index, case in enumerate(cases):
+        candidates, gold = validate_case(case, case_index)
+        split = splits[case_index]
+        sample_id = case["sample"]
+        question = case["question"]
+
+        # RETRIEVE sees only the question as context. Candidate identity,
+        # provenance, gold labels, routes, and answer text are not embedded.
+        context = encode(
+            [f"question: {question}"],
             [temporal_features()],
         )
-        for index, session in enumerate(sessions.values(), start=1):
-            lines = [line for line in session.splitlines() if line.strip()]
-            conversation_time = lines[0].removeprefix("time:")
-            candidate = features(
-                lines,
-                [temporal_features(conversation_time, conversation_time)] * len(lines),
+        candidate_features = encode(
+            [candidate["content"] for candidate in candidates],
+            [
+                temporal_features(None, candidate["conversation_time"])
+                for candidate in candidates
+            ],
+        )
+
+        positive_indices = [
+            index for index, candidate in enumerate(candidates)
+            if candidate["origin"] in gold
+        ]
+        negative_indices = [
+            index for index, candidate in enumerate(candidates)
+            if candidate["origin"] not in gold
+        ]
+        if not positive_indices or not negative_indices:
+            raise ValueError(
+                f"Case {case_index} needs positive and negative candidates, got "
+                f"positive={len(positive_indices)} negative={len(negative_indices)}"
             )
-            label = int(any(origin.startswith(f"D{index}:") for origin in gold))
-            records.append({
-                "operation": 0,
-                "candidate": candidate,
-                "selected": np.stack(selected) if selected else np.empty((0, candidate.shape[1]), np.float32),
-                "context": context,
-                "label": label,
-                "sample_id": sample_id,
-                "case_id": f"WRITE:D{index}",
-            })
-            if label:
-                selected.append(candidate.mean(axis=0))
-    return records
 
+        for stage_group in greedy_retrieval_stages(
+            positive_indices, negative_indices
+        ):
+            stage = stage_group["stage"]
+            group_id = f"{sample_id}:RETRIEVE:{case_index}:{stage}"
+            selected_indices = list(stage_group["selected_indices"])
+            selected_features = candidate_features[selected_indices]
+            selected_node_ids = [
+                candidates[index]["node_id"] for index in selected_indices
+            ]
+            positive_set = stage_group["positive_indices"]
 
-def retrieval_context(question, retrieval):
-    texts = [f"question: {question}"]
-    for item in retrieval["keys_candidates"]:
-        texts.extend(f"cue: {item['key']}; tag: {tag}" for tag in item["tags"])
-    texts.extend(
-        f"topic: {item['topic_id']}; summary: {item['summary']}"
-        for item in retrieval["similar_topic"]
-    )
-    return features(texts, [temporal_features()] * len(texts))
-
-
-def build_retrieval_records(result_paths, negative_ratio, seed):
-    rng = random.Random(seed)
-    records = []
-    for path in [match for pattern in result_paths for match in glob.glob(pattern)]:
-        with open(path, encoding="utf-8") as source:
-            cases = [json.loads(line) for line in source if line.strip()]
-        for case_index, case in enumerate(cases):
-            retrieval = case["retrieval"]
-            candidates = retrieval["candidates"]
-            if not candidates:
-                continue
-            candidate_features = features(
-                [node_text(candidate) for candidate in candidates],
-                [
-                    temporal_features(
-                        candidate.get("event_time"), candidate.get("conversation_time")
-                    )
-                    for candidate in candidates
-                ],
-            )
-            gold = set(case.get("evidence") or [])
-            positives = []
-            seen_origins = set()
-            negatives = []
-            for index, candidate in enumerate(candidates):
-                if candidate["origin"] in gold and candidate["origin"] not in seen_origins:
-                    positives.append((candidate, candidate_features[index]))
-                    seen_origins.add(candidate["origin"])
-                else:
-                    negatives.append((candidate, candidate_features[index]))
-            rng.shuffle(negatives)
-            selected = []
-            context = retrieval_context(retrieval["query"], retrieval)
-            staged_negatives = negatives[:max(negative_ratio, len(positives) * negative_ratio)]
-            for candidate, feature in positives:
-                candidate_feature = feature[None]
+            counters[(split, "groups")] += 1
+            counters[(split, "terminal_groups")] += int(stage_group["terminal"])
+            for candidate_index in stage_group["candidate_indices"]:
+                candidate = candidates[candidate_index]
+                label = int(candidate_index in positive_set)
+                case_id = (
+                    f"{group_id}:{candidate['node_id']}"
+                )
                 records.append({
                     "operation": 1,
-                    "candidate": candidate_feature,
-                    "selected": np.stack(selected) if selected else np.empty((0, candidate_feature.shape[1]), np.float32),
+                    "group_id": group_id,
+                    "group_schema": GROUP_SCHEMA,
+                    "terminal_group": stage_group["terminal"],
+                    "candidate": candidate_features[candidate_index][None],
+                    "selected": selected_features,
                     "context": context,
-                    "label": 1,
-                    "sample_id": case["sample"],
-                    "case_id": f"RETRIEVE:{case_index}:{candidate['node_id']}",
+                    "label": label,
+                    "split": split,
+                    "sample_id": sample_id,
+                    "case_id": case_id,
                 })
-                selected.append(candidate_feature[0])
-            for candidate, feature in staged_negatives:
-                candidate_feature = feature[None]
-                records.append({
-                    "operation": 1,
-                    "candidate": candidate_feature,
-                    "selected": np.stack(selected) if selected else np.empty((0, candidate_feature.shape[1]), np.float32),
-                    "context": context,
-                    "label": 0,
-                    "sample_id": case["sample"],
-                    "case_id": f"RETRIEVE:{case_index}:{candidate['node_id']}",
+                metadata.append({
+                    "case_id": case_id,
+                    "operation": "RETRIEVE",
+                    "group_id": group_id,
+                    "group_schema": GROUP_SCHEMA,
+                    "terminal_group": stage_group["terminal"],
+                    "split": split,
+                    "label": label,
+                    "sample": sample_id,
+                    "qa_index": case_index,
+                    "category": case.get("category"),
+                    "question": question,
+                    "candidate": candidate,
+                    "selected_node_ids": selected_node_ids,
+                    "gold_evidence": sorted(gold),
                 })
-    return records
+                counters[(split, "records")] += 1
+                counters[(split, f"label_{label}")] += 1
+
+    return records, metadata, counters
+
+
+def default_metadata_path(output):
+    return output.with_suffix(".examples.jsonl")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dataset", default="data/dataset_locomo.json")
     parser.add_argument("--candidate_results", nargs="+", required=True)
-    parser.add_argument("--output", default="data/utility/locomo_set_utility.pt")
-    parser.add_argument("--negative_ratio", type=int, default=4)
+    parser.add_argument(
+        "--output", default="data/utility/locomo_26_41_retrieve_node_only.pt"
+    )
+    parser.add_argument("--metadata_output")
+    parser.add_argument(
+        "--dataset",
+        help="Deprecated; labels come only from the corrected candidate files.",
+    )
+    parser.add_argument(
+        "--negative_ratio", type=int,
+        help="Deprecated and ignored; every stage retains all negative nodes.",
+    )
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
+    if args.negative_ratio is not None:
+        print(
+            "warning: --negative_ratio is ignored; every group uses all negatives"
+        )
 
-    records = build_write_records(args.dataset)
-    records.extend(build_retrieval_records(
-        args.candidate_results, args.negative_ratio, args.seed
-    ))
+    cases, paths = load_cases(args.candidate_results)
+    splits = split_cases(cases, args.seed)
+    records, metadata, counters = build_retrieval_records(cases, splits)
+
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save(records, output)
-    print(f"saved {len(records)} records to {output}")
+    metadata_path = (
+        Path(args.metadata_output)
+        if args.metadata_output
+        else default_metadata_path(output)
+    )
+    metadata_path.parent.mkdir(parents=True, exist_ok=True)
+    with metadata_path.open("w", encoding="utf-8") as target:
+        for record in metadata:
+            target.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    print(f"candidate files: {paths}")
+    print(f"saved tensors: {output}")
+    print(f"saved metadata: {metadata_path}")
+    print(f"questions: {Counter(splits.values())}")
+    for split in ("train", "validation", "test"):
+        print(
+            f"{split}: groups={counters[(split, 'groups')]} "
+            f"terminal_groups={counters[(split, 'terminal_groups')]} "
+            f"records={counters[(split, 'records')]} "
+            f"positive_records={counters[(split, 'label_1')]} "
+            f"negative_records={counters[(split, 'label_0')]}"
+        )
 
 
 if __name__ == "__main__":

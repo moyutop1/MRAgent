@@ -1,3 +1,33 @@
+import random
+
+
+def stratified_question_splits(strata, seed):
+    """Return near-70/15/15 splits while keeping every stratum represented."""
+    rng = random.Random(seed)
+    splits = {}
+    for key in sorted(strata):
+        indices = list(strata[key])
+        if len(indices) < 3:
+            raise ValueError(
+                f"Stratum {key!r} needs at least three questions, got {len(indices)}"
+            )
+        rng.shuffle(indices)
+        train_count = min(round(len(indices) * 0.70), len(indices) - 2)
+        validation_count = max(1, round(len(indices) * 0.15))
+        validation_count = min(
+            validation_count, len(indices) - train_count - 1
+        )
+        train_end = train_count
+        validation_end = train_end + validation_count
+        for index in indices[:train_end]:
+            splits[index] = "train"
+        for index in indices[train_end:validation_end]:
+            splits[index] = "validation"
+        for index in indices[validation_end:]:
+            splits[index] = "test"
+    return splits
+
+
 def greedy_retrieval_stages(positive_indices, negative_indices):
     """Build teacher-forced groups that mirror greedy online retrieval.
 

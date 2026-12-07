@@ -177,23 +177,32 @@ python run.py \
   --dump_candidates
 ```
 
-Then build unified WRITE/RETRIEVE records. WRITE labels retain a session when
-it contains at least one LoCoMo gold evidence origin. RETRIEVE labels retain the
-first candidate covering each still-uncovered gold origin; other sampled
-candidates are negatives.
+The corrected conv-26/conv-41 candidate files are node-only: RETRIEVE embeds
+only the question, candidate `content`, and `conversation_time`. Questions are
+stratified by sample/category into 70% train, 15% validation, and 15% test.
+Every greedy stage contains all remaining gold nodes and all negative nodes;
+the final all-negative group teaches the selector to stop.
 
 ```bash
 python -m utility.build_locomo_data \
-  --candidate_results result/locomo/*_utility_candidates*_candidates.jsonl \
-  --output data/utility/locomo_set_utility.pt
+  --candidate_results \
+    result/utility/locomo/conv-26_result_deepseek-pro_utility_candidates_s26_set_utility_retrieval_candidates.jsonl \
+    result/utility/locomo/conv-41_result_deepseek-pro_utility_candidates_s41_set_utility_retrieval_candidates.jsonl \
+  --output data/utility/locomo_26_41_retrieve_node_only.pt \
+  --seed 7
 ```
 
 Train the four-block model:
 
 ```bash
 python -m utility.train \
-  --data data/utility/locomo_set_utility.pt \
-  --output checkpoints/set_utility.pt
+  --data data/utility/locomo_26_41_retrieve_node_only.pt \
+  --output result/utility/locomo_26_41_retrieve_node_only_v1.pt \
+  --task retrieve \
+  --hidden_dim 384 --heads 6 --dropout 0.1 \
+  --epochs 20 --lr 1e-4 --weight_decay 1e-3 --accumulate 16 \
+  --rank_weight 1.0 --hard_negative_k 32 --rank_margin 1.0 \
+  --seed 7
 ```
 
 ## Run

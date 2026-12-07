@@ -90,19 +90,17 @@ class UnifiedUtilityEvaluator:
             return [], []
         if threshold is None:
             threshold = self.retrieve_threshold
-        context_texts = [f"question: {question}"]
-        for item in coarse_context["keys_candidates"]:
-            context_texts.extend(
-                f"cue: {item['key']}; tag: {tag}" for tag in item["tags"]
-            )
-        context_texts.extend(
-            f"topic: {item['topic_id']}; summary: {item['summary']}"
-            for item in coarse_context["similar_topic"]
+        # Keep online RETRIEVE inputs identical to node-only supervision:
+        # question context plus candidate content and conversation time.
+        context = self._features(
+            [f"question: {question}"], [temporal_features()]
         )
-        context = self._features(context_texts, [temporal_features()] * len(context_texts))
         candidate_features = self._features(
-            [node_text(node) for node in candidates],
-            [temporal_features(node.get("event_time"), node.get("conversation_time")) for node in candidates],
+            [node["content"] for node in candidates],
+            [
+                temporal_features(None, node.get("conversation_time"))
+                for node in candidates
+            ],
         )
 
         selected_indices = []

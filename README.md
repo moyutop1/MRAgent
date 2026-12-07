@@ -190,8 +190,8 @@ validation/test split:
 ```bash
 python -m utility.build_locomo_data \
   --candidate_results \
-    result/locomo/conv-26_*_candidates.jsonl \
-    result/locomo/conv-41_*_candidates.jsonl \
+    result/utility/locomo/conv-26_*_candidates.jsonl \
+    result/utility/locomo/conv-41_*_candidates.jsonl \
   --base_data data/utility/sample42/conv-42_set_utility.pt \
   --output data/utility/locomo_26_41_42_set_utility.pt
 ```

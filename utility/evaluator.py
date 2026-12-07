@@ -7,6 +7,7 @@ import torch
 from common import config
 from llm.rag_utils import get_embeddings
 from utility.model import SetUtilityModel
+from utility.retrieval_supervision import bundle_candidates, bundle_text
 
 
 DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
@@ -88,6 +89,7 @@ class UnifiedUtilityEvaluator:
     def select_retrieval(self, question, candidates, coarse_context, threshold):
         if not candidates:
             return [], []
+        candidates = bundle_candidates(candidates)
         if threshold is None:
             threshold = self.retrieve_threshold
         context_texts = [f"question: {question}"]
@@ -101,8 +103,14 @@ class UnifiedUtilityEvaluator:
         )
         context = self._features(context_texts, [temporal_features()] * len(context_texts))
         candidate_features = self._features(
-            [node_text(node) for node in candidates],
-            [temporal_features(node.get("event_time"), node.get("conversation_time")) for node in candidates],
+            [bundle_text(node) for node in candidates],
+            [
+                temporal_features(
+                    (node.get("event_times") or [None])[0],
+                    (node.get("conversation_times") or [None])[0],
+                )
+                for node in candidates
+            ],
         )
 
         selected_indices = []

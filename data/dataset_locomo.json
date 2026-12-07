@@ -258,7 +258,9 @@
       {
         "question": "Would Melanie be considered a member of the LGBTQ community?",
         "answer": "Likely no, she does not refer to herself as part of it",
-        "evidence": [],
+        "evidence": [
+          "D3:1; D3:2; D14:12"
+        ],
         "category": 3
       },
       {
@@ -400,7 +402,9 @@
       {
         "question": "Would Melanie be considered an ally to the transgender community?",
         "answer": "Yes, she is supportive",
-        "evidence": [],
+        "evidence": [
+          "D3:2; D3:4"
+        ],
         "category": 3
       },
       {
@@ -17356,7 +17360,6 @@
         "answer": "\"Eternal Sunshineof the Spotless Mind\"",
         "evidence": [
           "D1:18",
-          "D",
           "D1:20"
         ],
         "category": 4
@@ -24164,7 +24167,7 @@
           "D2:7",
           "D4:7",
           "D5:15",
-          "D:11:26",
+          "D11:26",
           "D20:21",
           "D26:36"
         ],
@@ -54209,7 +54212,7 @@
         "question": "How might Evan and Sam's experiences with health and lifestyle changes influence their approach to stress and challenges?",
         "answer": "Their experiences likely lead them to view challenges as opportunities for growth and change. They both have embraced healthier lifestyles, indicating a proactive approach to managing stress and challenges.",
         "evidence": [
-          "D9:1 D4:4 D4:6"
+          "D9:1; D4:4; D4:6"
         ],
         "category": 3
       },
@@ -54276,7 +54279,7 @@
         "question": "What role does nature and the outdoors play in Evan and Sam's mental well-being?",
         "answer": "Nature and outdoor activities seem to be significant stress relievers and sources of joy for both Evan and Sam. These activities likely contribute positively to their mental well-being.",
         "evidence": [
-          "D22:1 D22:2 D9:10 D9:11"
+          "D22:1; D22:2; D9:10; D9:11"
         ],
         "category": 3
       },
@@ -54352,7 +54355,7 @@
         "question": "How do Evan and Sam use creative outlets to cope with life's challenges?",
         "answer": "Evan and Sam use creative activities, like painting and writing, as therapeutic tools to express themselves and cope with stress.",
         "evidence": [
-          "D21:18 D21:22 D11:15 D11:19"
+          "D21:18; D21:22; D11:15; D11:19"
         ],
         "category": 3
       },
@@ -60423,7 +60426,9 @@
       {
         "question": "Would Dave prefer working on a Dodge Charger or a Subaru Forester?",
         "answer": "Dodge Charger",
-        "evidence": [],
+        "evidence": [
+          "D4:5; D4:7; D28:10"
+        ],
         "category": 3
       },
       {
@@ -60447,7 +60452,9 @@
       {
         "question": "Based on the conversation, did Calvin and Dave have a meeting in Boston between August and November 2023? Answer in yes or no.",
         "answer": "No",
-        "evidence": [],
+        "evidence": [
+          "D15:10; D17:7; D17:8; D21:1; D26:1"
+        ],
         "category": 3
       },
       {

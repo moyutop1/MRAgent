@@ -177,22 +177,35 @@ python run.py \
   --dump_candidates
 ```
 
-Then build unified WRITE/RETRIEVE records. WRITE labels retain a session when
-it contains at least one LoCoMo gold evidence origin. RETRIEVE labels retain the
-first candidate covering each still-uncovered gold origin; other sampled
-candidates are negatives.
+Then build corrected WRITE/RETRIEVE records. RETRIEVE candidates with identical
+provenance are bundled so none of their rewritten facts are discarded, and the
+canonical raw source turn is always included. Composite evidence remains one
+multi-origin evidence unit. Missing gold origins are injected from the raw
+conversation and marked `oracle_injected`; the builder prints upstream coverage
+separately from post-injection coverage.
+
+To add conv-26/conv-41 as training-only data while retaining sample42's existing
+validation/test split:
 
 ```bash
 python -m utility.build_locomo_data \
-  --candidate_results result/locomo/*_utility_candidates*_candidates.jsonl \
-  --output data/utility/locomo_set_utility.pt
+  --candidate_results \
+    result/locomo/conv-26_*_candidates.jsonl \
+    result/locomo/conv-41_*_candidates.jsonl \
+  --base_data data/utility/sample42/conv-42_set_utility.pt \
+  --output data/utility/locomo_26_41_42_set_utility.pt
 ```
+
+`data/dataset_locomo.json` is the authoritative corrected QA source; stale
+`evidence` fields in candidate dumps are not used. The generated companion
+`.examples.jsonl` contains evidence units, full bundled content, and injection
+flags for inspection.
 
 Train the four-block model:
 
 ```bash
 python -m utility.train \
-  --data data/utility/locomo_set_utility.pt \
+  --data data/utility/locomo_26_41_42_set_utility.pt \
   --output checkpoints/set_utility.pt
 ```
 

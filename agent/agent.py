@@ -156,7 +156,11 @@ class Agent:
             "selected": selected,
             "decisions": decisions,
         }
-        origins = list(dict.fromkeys(node["origin"] for node in selected))
+        origins = list(dict.fromkeys(
+            origin
+            for node in selected
+            for origin in (node.get("origins") or [node["origin"]])
+        ))
         if config.RETRIEVAL_ONLY or config.DUMP_CANDIDATES:
             return "", origins
 

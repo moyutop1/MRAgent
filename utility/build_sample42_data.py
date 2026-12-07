@@ -13,17 +13,8 @@ from llm.controller import LLM
 from llm.rag_utils import get_embeddings
 from memory.controller import MemoryController
 from memory.system import MemorySystem
-from utility.evaluator import temporal_features
+from utility.evaluator import node_text, temporal_features
 from utility.retrieval_groups import greedy_retrieval_stages
-from utility.retrieval_supervision import (
-    bundle_candidates,
-    bundle_text,
-    enrich_bundles_with_raw_sources,
-    evidence_units,
-    inject_missing_gold_bundles,
-    parse_origins,
-    raw_origin_records,
-)
 from utility.write_decision_data import build_write_examples
 
 
@@ -100,7 +91,7 @@ def build_memory(agent, raw_text, rewrite_path, keyword_path):
 
 def retrieval_examples(
     agent, sample_id, indexed_questions, question_embeddings, question_keys,
-    splits, candidate_routes, candidate_output, raw_records,
+    splits, candidate_routes, candidate_output,
 ):
     tensors = []
     metadata = []
@@ -126,33 +117,11 @@ def retrieval_examples(
             candidate_output.write(json.dumps(route_record, ensure_ascii=False) + "\n")
             candidate_output.flush()
         split = splits[qa_index]
-        units, invalid_evidence = evidence_units(question.get("evidence"))
-        if invalid_evidence or not units:
-            raise ValueError(
-                f"Missing or invalid evidence for {sample_id} qa_index={qa_index}: "
-                f"{invalid_evidence}"
-            )
-        gold = set(parse_origins(question.get("evidence")))
-        bundles = bundle_candidates(candidates)
-        enrich_bundles_with_raw_sources(bundles, raw_records)
-        upstream_covered = {
-            origin for bundle in bundles for origin in bundle["origins"]
-        } & gold
-        injected = inject_missing_gold_bundles(bundles, sorted(gold), raw_records)
-        final_covered = {
-            origin for bundle in bundles for origin in bundle["origins"]
-        } & gold
+        gold = set(question.get("evidence") or [])
+        covered = {candidate["origin"] for candidate in candidates} & gold
         coverage[(split, "questions")] += 1
-        coverage[(split, "upstream_covered")] += int(upstream_covered == gold)
-        coverage[(split, "covered")] += int(final_covered == gold)
-        coverage[(split, "injected_origins")] += len(injected)
-        if final_covered != gold:
-            missing = sorted(gold - final_covered)
-            raise ValueError(
-                f"Gold evidence is absent from raw data for {sample_id} "
-                f"qa_index={qa_index}: {missing}"
-            )
-        if not bundles:
+        coverage[(split, "covered")] += int(covered == gold)
+        if not candidates:
             continue
 
         context_texts = [f"question: {query}"]
@@ -166,23 +135,24 @@ def retrieval_examples(
         )
         context = encode(context_texts, [temporal_features()] * len(context_texts))
         candidate_features = encode(
-            [bundle_text(bundle) for bundle in bundles],
+            [node_text(candidate) for candidate in candidates],
             [
                 temporal_features(
-                    (bundle.get("event_times") or [None])[0],
-                    (bundle.get("conversation_times") or [None])[0],
+                    candidate.get("event_time"), candidate.get("conversation_time")
                 )
-                for bundle in bundles
+                for candidate in candidates
             ],
         )
-        positive_indices = [
-            index for index, bundle in enumerate(bundles)
-            if set(bundle["origins"]) & gold
-        ]
-        negative_indices = [
-            index for index, bundle in enumerate(bundles)
-            if not set(bundle["origins"]) & gold
-        ]
+        positive_indices = []
+        seen_origins = set()
+        negative_indices = []
+        for index, candidate in enumerate(candidates):
+            if candidate["origin"] in gold:
+                if candidate["origin"] not in seen_origins:
+                    positive_indices.append(index)
+                    seen_origins.add(candidate["origin"])
+            else:
+                negative_indices.append(index)
         question_vector = context[0, :-6]
         negative_indices.sort(
             key=lambda index: float(candidate_features[index, :-6] @ question_vector),
@@ -197,17 +167,17 @@ def retrieval_examples(
             selected_indices = list(stage_group["selected_indices"])
             selected_features = candidate_features[selected_indices]
             selected_node_ids = [
-                bundles[index]["bundle_id"] for index in selected_indices
+                candidates[index]["node_id"] for index in selected_indices
             ]
             positive_set = stage_group["positive_indices"]
             for candidate_index in stage_group["candidate_indices"]:
                 label = int(candidate_index in positive_set)
-                candidate = bundles[candidate_index]
-                case_id = f"{sample_id}:RETRIEVE:{qa_index}:{stage}:{candidate['bundle_id']}"
+                candidate = candidates[candidate_index]
+                case_id = f"{sample_id}:RETRIEVE:{qa_index}:{stage}:{candidate['node_id']}"
                 tensors.append({
                     "operation": 1,
                     "group_id": group_id,
-                    "group_schema": "origin-bundles-full-source-v3",
+                    "group_schema": "remaining-positives-all-negatives-v2",
                     "terminal_group": stage_group["terminal"],
                     "candidate": candidate_features[candidate_index][None],
                     "selected": selected_features,
@@ -221,7 +191,7 @@ def retrieval_examples(
                     "case_id": case_id,
                     "operation": "RETRIEVE",
                     "group_id": group_id,
-                    "group_schema": "origin-bundles-full-source-v3",
+                    "group_schema": "remaining-positives-all-negatives-v2",
                     "terminal_group": stage_group["terminal"],
                     "split": split,
                     "label": label,
@@ -233,10 +203,7 @@ def retrieval_examples(
                     "keys_candidates": coarse_context["keys_candidates"],
                     "similar_topic": coarse_context["similar_topic"],
                     "personal_routes": personal_routes,
-                    "gold_evidence": question.get("evidence") or [],
-                    "gold_origins": sorted(gold),
-                    "evidence_units": units,
-                    "oracle_injected": bool(candidate.get("oracle_injected")),
+                    "gold_evidence": sorted(gold),
                 })
     return tensors, metadata, coverage
 
@@ -264,13 +231,6 @@ def main():
         )
 
     _, questions, _, raw_texts = get_data("locomo", args.dataset)
-    with Path(args.dataset).open(encoding="utf-8") as source:
-        dataset_samples = {
-            sample["sample_id"]: sample for sample in json.load(source)
-        }
-    if args.sample not in dataset_samples:
-        raise ValueError(f"Sample {args.sample} is absent from {args.dataset}")
-    raw_records = raw_origin_records(dataset_samples[args.sample])
     excluded = {value.strip() for value in args.exclude_categories.split(",") if value.strip()}
     indexed_questions = [
         (index, question)
@@ -322,7 +282,7 @@ def main():
     with candidate_path.open("a", encoding="utf-8") as candidate_output:
         retrieve_tensors, retrieve_metadata, coverage = retrieval_examples(
             agent, args.sample, indexed_questions, question_embeddings,
-            question_keys, splits, candidate_routes, candidate_output, raw_records,
+            question_keys, splits, candidate_routes, candidate_output,
         )
     tensors = write_tensors + retrieve_tensors
     metadata_path = output_dir / f"{args.sample}_utility_examples.jsonl"
@@ -343,15 +303,8 @@ def main():
     print(f"write counterfactuals: {write_counts}")
     for split in ("train", "validation", "test"):
         total = coverage[(split, "questions")]
-        upstream = coverage[(split, "upstream_covered")]
         exact = coverage[(split, "covered")]
-        injected = coverage[(split, "injected_origins")]
-        print(
-            f"candidate exact coverage {split}: "
-            f"upstream={upstream}/{total}={upstream / total:.4f} "
-            f"after_gold_injection={exact}/{total}={exact / total:.4f} "
-            f"injected_origins={injected}"
-        )
+        print(f"candidate exact coverage {split}: {exact}/{total}={exact / total:.4f}")
 
 
 if __name__ == "__main__":

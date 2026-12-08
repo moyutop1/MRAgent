@@ -2,11 +2,26 @@ import unittest
 
 from utility.retrieval_groups import (
     greedy_retrieval_stages,
+    oversample_nonterminal_groups,
     stratified_question_splits,
 )
 
 
 class GreedyRetrievalStagesTest(unittest.TestCase):
+    def test_oversamples_only_positive_bearing_groups(self):
+        nonterminal = [{"label": 1}, {"label": 0}]
+        terminal = [{"label": 0}, {"label": 0}]
+
+        expanded = oversample_nonterminal_groups(
+            [nonterminal, terminal], repeat=2
+        )
+
+        self.assertEqual(expanded, [nonterminal, nonterminal, terminal])
+
+    def test_nonterminal_repeat_must_be_positive(self):
+        with self.assertRaisesRegex(ValueError, "at least 1"):
+            oversample_nonterminal_groups([], repeat=0)
+
     def test_stratified_split_is_near_70_15_15_and_deterministic(self):
         strata = {
             ("conv-26", "1"): list(range(32)),

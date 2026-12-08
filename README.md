@@ -202,6 +202,7 @@ python -m utility.train \
   --hidden_dim 384 --heads 6 --dropout 0.1 \
   --epochs 20 --lr 1e-4 --weight_decay 1e-3 --accumulate 16 \
   --rank_weight 1.0 --hard_negative_k 32 --rank_margin 1.0 \
+  --nonterminal_repeat 2 \
   --seed 7
 ```
 

@@ -1,6 +1,17 @@
 import random
 
 
+def oversample_nonterminal_groups(groups, repeat):
+    """Repeat positive-bearing groups without duplicating terminal stop groups."""
+    if repeat < 1:
+        raise ValueError("nonterminal repeat must be at least 1")
+    expanded = []
+    for group in groups:
+        copies = repeat if any(record["label"] for record in group) else 1
+        expanded.extend([group] * copies)
+    return expanded
+
+
 def stratified_question_splits(strata, seed):
     """Return near-70/15/15 splits while keeping every stratum represented."""
     rng = random.Random(seed)

@@ -12,6 +12,7 @@ from utility.retrieval_metrics import (
     best_group_threshold,
     grouped_retrieval_metrics,
 )
+from utility.retrieval_groups import oversample_nonterminal_groups
 
 
 def forward_record(model, record, device):
@@ -283,6 +284,13 @@ def main():
     parser.add_argument("--rank_weight", type=float, default=1.0)
     parser.add_argument("--hard_negative_k", type=int, default=32)
     parser.add_argument("--rank_margin", type=float, default=1.0)
+    parser.add_argument(
+        "--nonterminal_repeat", type=int, default=1,
+        help=(
+            "Repeat positive-bearing retrieval groups this many times per "
+            "epoch; terminal all-negative groups remain once."
+        ),
+    )
     parser.add_argument("--init_checkpoint")
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
@@ -290,6 +298,8 @@ def main():
         raise ValueError("--hard_negative_k must be non-negative")
     if args.rank_margin < 0:
         raise ValueError("--rank_margin must be non-negative")
+    if args.nonterminal_repeat < 1:
+        raise ValueError("--nonterminal_repeat must be at least 1")
 
     random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -353,6 +363,9 @@ def main():
         not any(record["label"] for record in group)
         for group in retrieve_units
     )
+    epoch_retrieve_units = oversample_nonterminal_groups(
+        retrieve_units, args.nonterminal_repeat
+    )
     group_schemas = Counter(
         record.get("group_schema", "legacy") for record in retrieve_records
     )
@@ -363,6 +376,8 @@ def main():
         f"terminal_groups={terminal_units} rank_weight={args.rank_weight:.4f} "
         f"hard_negative_k={args.hard_negative_k} "
         f"rank_margin={args.rank_margin:.4f} "
+        f"nonterminal_repeat={args.nonterminal_repeat} "
+        f"epoch_retrieve_groups={len(epoch_retrieve_units)} "
         f"group_schemas={dict(group_schemas)}"
     )
 
@@ -400,13 +415,17 @@ def main():
     )
     for epoch in range(1, args.epochs + 1):
         if args.task == "joint":
-            epoch_steps = max(len(write_records), len(retrieve_units))
+            epoch_steps = max(len(write_records), len(epoch_retrieve_units))
             epoch_writes = repeated_shuffle(write_records, epoch_steps)
-            epoch_retrievals = repeated_shuffle(retrieve_units, epoch_steps)
+            epoch_retrievals = repeated_shuffle(
+                epoch_retrieve_units, epoch_steps
+            )
         else:
-            epoch_steps = len(retrieve_units)
+            epoch_steps = len(epoch_retrieve_units)
             epoch_writes = [None] * epoch_steps
-            epoch_retrievals = repeated_shuffle(retrieve_units, epoch_steps)
+            epoch_retrievals = repeated_shuffle(
+                epoch_retrieve_units, epoch_steps
+            )
         model.train()
         optimizer.zero_grad()
         epoch_loss = 0.0
@@ -483,6 +502,7 @@ def main():
                     "rank_weight": args.rank_weight,
                     "hard_negative_k": args.hard_negative_k,
                     "rank_margin": args.rank_margin,
+                    "nonterminal_repeat": args.nonterminal_repeat,
                     "init_checkpoint": args.init_checkpoint,
                     "group_schemas": dict(group_schemas),
                 },

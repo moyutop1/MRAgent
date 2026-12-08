@@ -1,0 +1,174 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from utility.write_lifecycle_data import (
+    FACTOR_NAMES,
+    attach_train_weights,
+    build_judge_groups,
+    expand_judged_groups,
+    load_sample_events,
+    public_judge_payload,
+    validate_judgment,
+)
+
+
+def jsonl(path, rows):
+    path.write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+
+
+def score(delta):
+    return {
+        "scores": {name: 0.75 for name in FACTOR_NAMES},
+        "delta_utility": delta,
+        "reason": "test",
+    }
+
+
+class WriteLifecycleDataTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.baseline = self.root / "baseline"
+        self.baseline.mkdir()
+        dataset = [{
+            "sample_id": "conv-1",
+            "conversation": {
+                "speaker_a": "A",
+                "speaker_b": "B",
+                "session_1_date_time": "2024-01-01",
+                "session_1": [
+                    {"speaker": "A", "dia_id": "D1:1", "text": "A likes tea."},
+                    {"speaker": "B", "dia_id": "D1:2", "text": "B likes coffee."},
+                ],
+                "session_2_date_time": "2024-01-02",
+                "session_2": [
+                    {"speaker": "A", "dia_id": "D2:1", "text": "A bought tea."},
+                ],
+            },
+        }]
+        self.dataset = self.root / "dataset.json"
+        self.dataset.write_text(json.dumps(dataset), encoding="utf-8")
+        rewrites = [
+            {"session_1": {
+                "conversation_time": "2024-01-01",
+                "sentence": [
+                    {"id": "D1:1-1", "text": "A likes tea.", "tag": "Preference",
+                     "origin": "D1:1", "topic": ["t1"], "time": "2024-01-01"},
+                    {"id": "D1:2-1", "text": "B likes coffee.", "tag": "Preference",
+                     "origin": "D1:2", "topic": ["t1"], "time": "2024-01-01"},
+                ],
+            }},
+            {"session_2": {
+                "conversation_time": "2024-01-02",
+                "sentence": [
+                    {"id": "D2:1-1", "text": "A bought tea.", "tag": "Purchase",
+                     "origin": "D2:1", "topic": [], "time": "2024-01-02"},
+                ],
+            }},
+        ]
+        keywords = [
+            {"sentence": [
+                {"sentence_id": "D1:1-1", "keyword": ["A", "tea", "Tea"]},
+                {"sentence_id": "D1:2-1", "keyword": ["B", "coffee"]},
+            ]},
+            {"sentence": [
+                {"sentence_id": "D2:1-1", "keyword": ["A", "tea"]},
+            ]},
+        ]
+        # Mixed extensions are deliberate: production files use both.
+        jsonl(self.baseline / "conv-1_rewrite.json", rewrites)
+        jsonl(self.baseline / "conv-1_keyword.jsonl", keywords)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_load_aligns_origin_namespaces_ids_and_deduplicates_cues(self):
+        events = load_sample_events(self.dataset, self.baseline, "conv-1")
+        self.assertEqual(len(events), 3)
+        self.assertEqual(events[0]["memory_id"], "conv-1:D1:1-1")
+        self.assertEqual(events[0]["source"]["text"], "A likes tea.")
+        self.assertEqual(events[0]["cue_candidates"], ["A", "tea"])
+
+    def test_groups_are_precommit_and_hide_perturbation_from_judge(self):
+        events = load_sample_events(self.dataset, self.baseline, "conv-1")
+        groups = build_judge_groups(
+            {"conv-1": events}, state_limit=2, include_counterfactuals=True
+        )
+        self.assertGreaterEqual(len(groups), 3)
+        self.assertEqual(len(groups), len({row["group_id"] for row in groups}))
+        natural = [row for row in groups if row["state_variant"] == "natural"]
+        self.assertEqual(len(natural), 3)
+        self.assertEqual(natural[0]["memory_state"], [])
+        self.assertEqual(
+            [item["memory_id"] for item in natural[1]["memory_state"]],
+            ["conv-1:D1:1-1"],
+        )
+        payload = public_judge_payload(groups[-1])
+        self.assertNotIn("perturbation", payload)
+        self.assertNotIn("state_variant", payload)
+
+    def test_judgment_expands_cues_then_atomic_tag_content(self):
+        events = load_sample_events(self.dataset, self.baseline, "conv-1")
+        group = build_judge_groups(
+            {"conv-1": events}, state_limit=2, include_counterfactuals=False
+        )[0]
+        group["judgment"] = {
+            "cue_decisions": [
+                {"cue_index": 0, **score(0.25)},
+                {"cue_index": 1, **score(-0.10)},
+            ],
+            "tag_content_decision": score(0.50),
+        }
+        group["judge_model"] = "fake"
+        normalized = validate_judgment(group, group["judgment"])
+        self.assertEqual(normalized["cue_decisions"][1]["delta_utility"], -0.1)
+        # Add another graph so graph-held-out splitting has a training graph.
+        other = dict(group)
+        other["group_id"] = group["group_id"].replace("conv-1", "conv-2")
+        other["sample_id"] = "conv-2"
+        other["session_index"] = 1
+        rows = expand_judged_groups(
+            [group, other], test_sample="conv-2", validation_fraction=0.5
+        )
+        self.assertEqual(len(rows), 6)
+        tag_row = next(
+            row for row in rows
+            if row["sample_id"] == "conv-1"
+            and row["operation"] == "WRITE_TAG_CONTENT"
+        )
+        self.assertEqual(tag_row["candidate"]["accepted_cues"], ["A"])
+        self.assertEqual(tag_row["label"], 1)
+        cue_rows = [
+            row for row in rows
+            if row["sample_id"] == "conv-1" and row["operation"] == "WRITE_CUE"
+        ]
+        self.assertEqual([row["label"] for row in cue_rows], [1, 0])
+        rows[0]["split"] = "train"
+        weights = attach_train_weights(rows)
+        self.assertTrue(weights)
+        self.assertTrue(all("sample_weight" in row for row in rows))
+
+    def test_rejects_missing_factor(self):
+        events = load_sample_events(self.dataset, self.baseline, "conv-1")
+        group = build_judge_groups(
+            {"conv-1": events}, state_limit=2, include_counterfactuals=False
+        )[0]
+        bad = {
+            "cue_decisions": [
+                {"cue_index": index, **score(0.2)}
+                for index in range(len(group["proposal"]["cues"]))
+            ],
+            "tag_content_decision": score(0.2),
+        }
+        del bad["tag_content_decision"]["scores"][FACTOR_NAMES[0]]
+        with self.assertRaisesRegex(ValueError, "must contain exactly"):
+            validate_judgment(group, bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

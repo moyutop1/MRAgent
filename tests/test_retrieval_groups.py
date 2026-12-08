@@ -4,10 +4,24 @@ from utility.retrieval_groups import (
     greedy_retrieval_stages,
     oversample_nonterminal_groups,
     stratified_question_splits,
+    top_scored_indices,
 )
 
 
 class GreedyRetrievalStagesTest(unittest.TestCase):
+    def test_keeps_top_scored_negatives_with_stable_ties(self):
+        selected = top_scored_indices(
+            [1, 2, 3, 4], [0.0, 0.4, 0.9, 0.9, 0.2], limit=2
+        )
+
+        self.assertEqual(selected, [2, 3])
+
+    def test_zero_negative_limit_keeps_every_index(self):
+        self.assertEqual(
+            top_scored_indices([3, 1], [0.0, 0.1, 0.2, 0.3], limit=0),
+            [3, 1],
+        )
+
     def test_oversamples_only_positive_bearing_groups(self):
         nonterminal = [{"label": 1}, {"label": 0}]
         terminal = [{"label": 0}, {"label": 0}]

@@ -12,6 +12,14 @@ def oversample_nonterminal_groups(groups, repeat):
     return expanded
 
 
+def top_scored_indices(indices, scores, limit):
+    """Keep the highest-scoring indices with a stable index tie-break."""
+    indices = list(indices)
+    if limit <= 0 or len(indices) <= limit:
+        return indices
+    return sorted(indices, key=lambda index: (-scores[index], index))[:limit]
+
+
 def stratified_question_splits(strata, seed):
     """Return near-70/15/15 splits while keeping every stratum represented."""
     rng = random.Random(seed)

@@ -12,13 +12,14 @@ from utility.evaluator import temporal_features
 from utility.retrieval_groups import (
     greedy_retrieval_stages,
     stratified_question_splits,
+    top_scored_indices,
 )
 
 
 ALLOWED_CANDIDATE_FIELDS = {
     "node_id", "content", "origin", "conversation_time",
 }
-GROUP_SCHEMA = "remaining-positives-all-negatives-node-only-v3"
+FULL_GROUP_SCHEMA = "remaining-positives-all-negatives-node-only-v3"
 
 
 def encode(texts, times):
@@ -94,7 +95,7 @@ def validate_case(case, case_index):
     return candidates, set(evidence)
 
 
-def build_retrieval_records(cases, splits):
+def build_retrieval_records(cases, splits, train_negative_k):
     records = []
     metadata = []
     counters = Counter()
@@ -132,6 +133,19 @@ def build_retrieval_records(cases, splits):
                 f"Case {case_index} needs positive and negative candidates, got "
                 f"positive={len(positive_indices)} negative={len(negative_indices)}"
             )
+        original_negative_count = len(negative_indices)
+        if split == "train":
+            semantic_scores = candidate_features[:, :-6] @ context[0, :-6]
+            negative_indices = top_scored_indices(
+                negative_indices, semantic_scores, train_negative_k
+            )
+        counters[(split, "source_negatives")] += original_negative_count
+        counters[(split, "kept_negatives")] += len(negative_indices)
+        group_schema = (
+            f"train-top{train_negative_k}-eval-all-node-only-v4"
+            if train_negative_k
+            else FULL_GROUP_SCHEMA
+        )
 
         for stage_group in greedy_retrieval_stages(
             positive_indices, negative_indices
@@ -156,7 +170,7 @@ def build_retrieval_records(cases, splits):
                 records.append({
                     "operation": 1,
                     "group_id": group_id,
-                    "group_schema": GROUP_SCHEMA,
+                    "group_schema": group_schema,
                     "terminal_group": stage_group["terminal"],
                     "candidate": candidate_features[candidate_index][None],
                     "selected": selected_features,
@@ -170,7 +184,7 @@ def build_retrieval_records(cases, splits):
                     "case_id": case_id,
                     "operation": "RETRIEVE",
                     "group_id": group_id,
-                    "group_schema": GROUP_SCHEMA,
+                    "group_schema": group_schema,
                     "terminal_group": stage_group["terminal"],
                     "split": split,
                     "label": label,
@@ -205,18 +219,30 @@ def main():
     )
     parser.add_argument(
         "--negative_ratio", type=int,
-        help="Deprecated and ignored; every stage retains all negative nodes.",
+        help="Deprecated and ignored; use --train_negative_k.",
+    )
+    parser.add_argument(
+        "--train_negative_k", type=int, default=0,
+        help=(
+            "For train only, retain the K negatives with highest question "
+            "embedding similarity. Use 0 to retain all negatives. Validation "
+            "and test always retain the complete candidate pool."
+        ),
     )
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
     if args.negative_ratio is not None:
         print(
-            "warning: --negative_ratio is ignored; every group uses all negatives"
+            "warning: --negative_ratio is ignored; use --train_negative_k"
         )
+    if args.train_negative_k < 0:
+        raise ValueError("--train_negative_k must be non-negative")
 
     cases, paths = load_cases(args.candidate_results)
     splits = split_cases(cases, args.seed)
-    records, metadata, counters = build_retrieval_records(cases, splits)
+    records, metadata, counters = build_retrieval_records(
+        cases, splits, args.train_negative_k
+    )
 
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -242,6 +268,8 @@ def main():
             f"records={counters[(split, 'records')]} "
             f"positive_records={counters[(split, 'label_1')]} "
             f"negative_records={counters[(split, 'label_0')]}"
+            f" source_negatives={counters[(split, 'source_negatives')]}"
+            f" kept_negatives={counters[(split, 'kept_negatives')]}"
         )
 
 

@@ -180,8 +180,10 @@ python run.py \
 The corrected conv-26/conv-41 candidate files are node-only: RETRIEVE embeds
 only the question, candidate `content`, and `conversation_time`. Questions are
 stratified by sample/category into 70% train, 15% validation, and 15% test.
-Every greedy stage contains all remaining gold nodes and all negative nodes;
-the final all-negative group teaches the selector to stop.
+Every greedy stage contains all remaining gold nodes. Training retains the 32
+negatives with highest question similarity, while validation/test retain the
+complete negative pool. The final all-negative group teaches the selector to
+stop.
 
 ```bash
 python -m utility.build_locomo_data \
@@ -189,6 +191,7 @@ python -m utility.build_locomo_data \
     result/utility/locomo/conv-26_result_deepseek-pro_utility_candidates_s26_set_utility_retrieval_candidates.jsonl \
     result/utility/locomo/conv-41_result_deepseek-pro_utility_candidates_s41_set_utility_retrieval_candidates.jsonl \
   --output data/utility/locomo_26_41_retrieve_node_only.pt \
+  --train_negative_k 32 \
   --seed 7
 ```
 

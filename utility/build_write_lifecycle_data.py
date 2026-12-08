@@ -14,7 +14,11 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from common.openrouter import OPENROUTER_BASE_URL, get_openrouter_headers
+# Support both documented module execution and direct script execution from the
+# repository checkout on AutoDL.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from utility.write_lifecycle_data import (
     SCHEMA_VERSION,
     attach_train_weights,
@@ -26,6 +30,24 @@ from utility.write_lifecycle_data import (
     validate_judgment,
     write_jsonl,
 )
+
+
+OPENROUTER_BASE_URL = os.getenv(
+    "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+).rstrip("/")
+
+
+def get_openrouter_headers() -> dict[str, str] | None:
+    headers = {}
+    referer = os.getenv("OPENROUTER_HTTP_REFERER") or os.getenv(
+        "OPENROUTER_SITE_URL"
+    )
+    title = os.getenv("OPENROUTER_APP_NAME", "MRAgent")
+    if referer:
+        headers["HTTP-Referer"] = referer
+    if title:
+        headers["X-Title"] = title
+    return headers or None
 
 
 def parse_json_object(text: str) -> dict:

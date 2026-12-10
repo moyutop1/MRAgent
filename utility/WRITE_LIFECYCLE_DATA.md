@@ -90,6 +90,20 @@ graph form the chronological validation set. Training rows contain joint
 operation/label inverse-frequency weights, so no Cue or minority-label records
 need to be deleted. Validation and test retain their natural distributions.
 
+If no validation or held-out evaluation is required, mix both samples into one
+training set instead:
+
+```bash
+python -m utility.build_write_lifecycle_data finalize \
+  --input data/utility/write_lifecycle/locomo_26_41_judged_deepseek.jsonl \
+  --prepared-input data/utility/write_lifecycle/locomo_26_41_groups.jsonl \
+  --output data/utility/write_lifecycle/locomo_26_41_train_all.jsonl \
+  --all-train
+```
+
+`--all-train` marks every expanded row as `train` and creates no validation or
+test rows. It is mutually exclusive with `--test-sample`.
+
 The final JSONL includes:
 
 - `operation`, `candidate`, and the pre-commit `memory_state`;

@@ -169,6 +169,22 @@ class WriteLifecycleDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must contain exactly"):
             validate_judgment(group, bad)
 
+    def test_all_train_mixes_samples_without_validation_or_test(self):
+        events = load_sample_events(self.dataset, self.baseline, "conv-1")
+        group = build_judge_groups(
+            {"conv-1": events}, state_limit=2, include_counterfactuals=False
+        )[0]
+        group["judgment"] = {
+            "cue_decisions": [
+                {"cue_index": index, **score(0.2)}
+                for index in range(len(group["proposal"]["cues"]))
+            ],
+            "tag_content_decision": score(0.3),
+        }
+        rows = expand_judged_groups([group], all_train=True)
+        self.assertTrue(rows)
+        self.assertEqual({row["split"] for row in rows}, {"train"})
+
 
 if __name__ == "__main__":
     unittest.main()

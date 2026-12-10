@@ -236,6 +236,7 @@ def command_finalize(args: argparse.Namespace) -> int:
         groups,
         test_sample=args.test_sample,
         validation_fraction=args.validation_fraction,
+        all_train=args.all_train,
     )
     weights = attach_train_weights(rows)
     write_jsonl(args.output, rows)
@@ -297,7 +298,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Original prepare output; prevents finalizing a partial judge run.",
     )
     finalize.add_argument("--output", required=True)
-    finalize.add_argument("--test-sample", choices=("conv-26", "conv-41"), required=True)
+    split = finalize.add_mutually_exclusive_group(required=True)
+    split.add_argument("--test-sample", choices=("conv-26", "conv-41"))
+    split.add_argument(
+        "--all-train", action="store_true",
+        help="Mix every sample into train; create no validation or test rows.",
+    )
     finalize.add_argument("--validation-fraction", type=float, default=0.2)
     finalize.set_defaults(handler=command_finalize)
     return parser

@@ -1,0 +1,116 @@
+import unittest
+
+
+try:
+    import numpy as np
+    import torch
+
+    from utility.write_lifecycle_data import FACTOR_NAMES, SCHEMA_VERSION
+    from utility.write_lifecycle_encoding import build_bundle
+    from utility.write_lifecycle_model import LifecycleUtilityModel
+    from utility.write_lifecycle_training import (
+        IndexedLifecycleDataset,
+        collate_lifecycle,
+        forward_batch,
+        lifecycle_loss,
+    )
+    HAS_TORCH = True
+except ModuleNotFoundError:
+    HAS_TORCH = False
+
+
+def factors(value):
+    return {name: value for name in FACTOR_NAMES}
+
+
+def finalized_row(case_id, operation, delta, sample_weight):
+    candidate = {
+        "tag": "Preference",
+        "content": "A likes tea.",
+        "origin": "D1:1",
+        "conversation_time": "2024-01-01",
+    }
+    if operation == "WRITE_CUE":
+        candidate["cue"] = "tea"
+    else:
+        candidate["accepted_cues"] = ["A", "tea"]
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "case_id": case_id,
+        "group_id": case_id.rsplit(":", 1)[0],
+        "sample_id": "conv-1",
+        "operation": operation,
+        "state_variant": "natural",
+        "split": "train",
+        "source": {
+            "speaker": "A",
+            "text": "I like tea.",
+            "context": [{"speaker": "A", "text": "I like tea."}],
+        },
+        "memory_state": [{
+            "memory_id": "conv-1:D0:1-1",
+            "cues": ["A"],
+            "tag": "Identity",
+            "content": "A lives nearby.",
+            "origin": "D0:1",
+            "conversation_time": "2023-12-01",
+        }],
+        "candidate": candidate,
+        "factor_scores": factors(0.75 if delta > 0 else 0.25),
+        "delta_utility": delta,
+        "label": int(delta > 0),
+        "sample_weight": sample_weight,
+    }
+
+
+@unittest.skipUnless(HAS_TORCH, "numpy and torch are required")
+class WriteLifecycleTrainingTests(unittest.TestCase):
+    def make_bundle(self):
+        rows = [
+            finalized_row("g1:WRITE_CUE:0", "WRITE_CUE", 0.6, 0.4),
+            finalized_row("g2:WRITE_TAG_CONTENT", "WRITE_TAG_CONTENT", -0.4, 4.0),
+        ]
+        # Reuse the production first pass to obtain its exact deterministic text order.
+        from utility.write_lifecycle_encoding import (
+            collect_unique_texts, structured_text_record,
+        )
+        structured = [structured_text_record(row) for row in rows]
+        texts = collect_unique_texts(structured)
+        rng = np.random.default_rng(7)
+        embeddings = rng.normal(size=(len(texts), 16)).astype(np.float32)
+        return build_bundle(
+            rows, embeddings, texts, "fake", "fake-embedding",
+            weight_mode="sqrt", weight_cap=5.0, storage_dtype=torch.float32,
+        )
+
+    def test_indexed_bundle_routes_both_operations_and_backpropagates(self):
+        bundle = self.make_bundle()
+        dataset = IndexedLifecycleDataset(bundle)
+        batch = collate_lifecycle([dataset[0], dataset[1]])
+        model = LifecycleUtilityModel(
+            bundle["input_dim"], factor_count=7,
+            hidden_dim=24, num_heads=4, dropout=0.0,
+        )
+        outputs = forward_batch(model, batch)
+        self.assertEqual(outputs["factor_scores"].shape, (2, 7))
+        self.assertEqual(outputs["delta_utility"].shape, (2,))
+        self.assertTrue(torch.all(outputs["factor_scores"] >= 0))
+        self.assertTrue(torch.all(outputs["factor_scores"] <= 1))
+        self.assertTrue(torch.all(outputs["delta_utility"] >= -1))
+        self.assertTrue(torch.all(outputs["delta_utility"] <= 1))
+        loss, components = lifecycle_loss(outputs, batch, 1.0, 1.0, 0.5)
+        loss.backward()
+        self.assertTrue(torch.isfinite(loss))
+        self.assertEqual(set(components), {"classification", "delta", "factors"})
+        self.assertTrue(any(parameter.grad is not None for parameter in model.parameters()))
+        self.assertFalse(any("operation_embedding" in name for name, _ in model.named_parameters()))
+
+    def test_weight_transform_is_sqrt_capped_and_normalized(self):
+        bundle = self.make_bundle()
+        weights = [record["sample_weight"] for record in bundle["records"]]
+        self.assertAlmostEqual(sum(weights) / len(weights), 1.0, places=6)
+        self.assertLess(max(weights), 2.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

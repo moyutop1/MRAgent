@@ -110,3 +110,56 @@ The final JSONL includes:
 - all seven two-decimal `factor_scores` in a fixed `factor_vector` order;
 - signed `delta_utility` and derived binary `label`;
 - graph-held-out `split` and training-only balancing `sample_weight`.
+
+## 4. Encode the mixed training set with OpenRouter
+
+The lifecycle encoder stores every unique text embedding once and lets records
+refer to the shared matrix by integer index. This avoids repeating 3,072-float
+state vectors in every example.
+
+```bash
+export EMBEDDING_PROVIDER=openrouter
+export OPENROUTER_EMBEDDING_MODEL=openai/text-embedding-3-large
+
+python -m utility.encode_write_lifecycle_data \
+  --input data/utility/write_lifecycle/locomo_26_41_train_all.jsonl \
+  --output data/utility/write_lifecycle/locomo_26_41_train_all.pt \
+  --batch-size 64 \
+  --weight-mode sqrt \
+  --weight-cap 5
+```
+
+The default cache path is `<output>.embeddings.pt`. It is updated every five
+successful API batches, so rerunning the same command resumes rather than paying
+to embed completed texts again. A cache is rejected if its provider/model or
+ordered text inventory differs.
+
+The encoder performs parameter-free operation routing:
+
+- `WRITE_CUE`: Cue is the query; Tag and Content are candidate support.
+- `WRITE_TAG_CONTENT`: Tag and Content are the query; accepted Cues are support.
+
+Memory items and source turns remain separate sequences. No operation embedding
+or operation text prefix is added. The raw inverse-frequency weights are square
+rooted, capped at 5 before normalization, and normalized to mean one.
+
+## 5. Train the shared multi-task model
+
+```bash
+python -m utility.train_write_lifecycle \
+  --data data/utility/write_lifecycle/locomo_26_41_train_all.pt \
+  --output result/utility/write_lifecycle_26_41_train_all.pt \
+  --epochs 12 \
+  --batch-size 64 \
+  --hidden-dim 384 \
+  --heads 6
+```
+
+Both operation routes share the entire projection, attention stack, seven-factor
+head, and signed-utility head. Operation selects the structured query/support
+route but has no learned embedding. Training jointly optimizes KEEP/DROP BCE,
+signed utility Smooth L1, and seven-factor Smooth L1. KEEP is always derived as
+`delta_utility > 0`, so classification and signed utility cannot disagree at
+inference. With `--all-train`, checkpoint selection is necessarily based on
+training loss and the metrics file explicitly records that no validation/test
+evaluation was performed.

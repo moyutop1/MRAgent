@@ -163,3 +163,20 @@ signed utility Smooth L1, and seven-factor Smooth L1. KEEP is always derived as
 inference. With `--all-train`, checkpoint selection is necessarily based on
 training loss and the metrics file explicitly records that no validation/test
 evaluation was performed.
+
+## 6. Export predictions from an existing checkpoint
+
+No retraining is required to obtain per-record diagnostics:
+
+```bash
+python -m utility.export_write_lifecycle_predictions \
+  --data data/utility/write_lifecycle/locomo_26_41_train_all.pt \
+  --checkpoint result/utility/write_lifecycle_26_41_train_all.pt \
+  --output result/utility/write_lifecycle_26_41_train_all.pt.predictions.jsonl \
+  --batch-size 64
+```
+
+The exporter checks embedding model, input dimension, operation ids, and factor
+order before loading the checkpoint. Each output row includes operation, state
+variant, target/predicted factors, target/predicted signed utility, correctness,
+and signed utility error. A compact metrics JSON is written beside it.

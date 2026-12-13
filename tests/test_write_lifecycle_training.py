@@ -115,6 +115,41 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         self.assertAlmostEqual(sum(weights) / len(weights), 1.0, places=6)
         self.assertLess(max(weights), 2.0)
 
+    def test_streaming_compaction_matches_standard_encoding(self):
+        rows = [
+            finalized_row("g1:WRITE_CUE:0", "WRITE_CUE", 0.6, 0.4),
+            finalized_row("g2:WRITE_TAG_CONTENT", "WRITE_TAG_CONTENT", -0.4, 4.0),
+        ]
+        from utility.write_lifecycle_encoding import (
+            build_bundle_from_compact,
+            collect_unique_texts,
+            compact_structured_record,
+            structured_text_record,
+        )
+        structured = [structured_text_record(row) for row in rows]
+        expected_texts = collect_unique_texts(structured)
+        rng = np.random.default_rng(11)
+        embeddings = rng.normal(size=(len(expected_texts), 16)).astype(np.float32)
+        standard = build_bundle(
+            rows, embeddings.copy(), expected_texts, "fake", "fake-embedding",
+            storage_dtype=torch.float32,
+        )
+
+        compact_texts = []
+        text_to_index = {}
+        compact = [
+            compact_structured_record(record, compact_texts, text_to_index)
+            for record in structured
+        ]
+        streamed = build_bundle_from_compact(
+            compact, embeddings.copy(), compact_texts, "fake", "fake-embedding",
+            storage_dtype=torch.float32,
+        )
+        self.assertEqual(compact_texts, expected_texts)
+        self.assertEqual(streamed["counts"], standard["counts"])
+        self.assertEqual(streamed["records"], standard["records"])
+        self.assertTrue(torch.equal(streamed["embeddings"], standard["embeddings"]))
+
     def test_pair_sampler_keeps_natural_and_counterfactual_together(self):
         records = [
             {"case_id": "a-natural", "pair_id": "a"},

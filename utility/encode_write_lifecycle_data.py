@@ -15,9 +15,9 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from utility.write_lifecycle_encoding import (
-    build_bundle,
-    collect_unique_texts,
-    read_jsonl,
+    build_bundle_from_compact,
+    compact_structured_record,
+    iter_jsonl,
     structured_text_record,
 )
 
@@ -149,23 +149,32 @@ def main() -> int:
     else:
         model = os.getenv("OFOX_EMBEDDING_MODEL", "text-embedding-3-large")
 
-    rows = read_jsonl(args.input)
-    if not rows:
+    # A finalized lifecycle JSONL contains heavily repeated memory states.  A
+    # 187 MB file can expand beyond 2 GB when all raw dictionaries are kept.
+    # Convert one row at a time, intern its text, and immediately release both
+    # the raw and verbose structured object graphs.
+    records = []
+    texts = []
+    text_to_index = {}
+    for count, row in enumerate(iter_jsonl(args.input), start=1):
+        structured = structured_text_record(row)
+        records.append(compact_structured_record(structured, texts, text_to_index))
+        if count % 1000 == 0:
+            print(f"structured={count}")
+    if not records:
         raise ValueError("input contains no finalized records")
-    structured = [structured_text_record(row) for row in rows]
-    texts = collect_unique_texts(structured)
     output = Path(args.output)
     cache = Path(args.cache) if args.cache else output.with_suffix(output.suffix + ".embeddings.pt")
     print(
-        f"records={len(rows)} unique_texts={len(texts)} "
+        f"records={len(records)} unique_texts={len(texts)} "
         f"provider={provider} model={model} cache={cache}"
     )
     embeddings = embed_missing(
         texts, cache, args.batch_size, args.retries, provider, model,
         args.cache_every,
     )
-    bundle = build_bundle(
-        rows, embeddings, texts, provider, model,
+    bundle = build_bundle_from_compact(
+        records, embeddings, texts, provider, model,
         weight_mode=args.weight_mode,
         weight_cap=args.weight_cap,
         storage_dtype=torch.float16 if args.storage_dtype == "float16" else torch.float32,

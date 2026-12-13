@@ -4,7 +4,6 @@ from threading import Lock
 
 import numpy as np
 from openai import OpenAI
-from sentence_transformers import SentenceTransformer
 
 
 PROVIDER = os.getenv("EMBEDDING_PROVIDER", "local")
@@ -15,6 +14,11 @@ MODEL_LOCK = Lock()
 
 @lru_cache(maxsize=1)
 def local_model():
+    # sentence-transformers imports PyTorch, Transformers, tokenizers, and a
+    # sizeable dependency graph.  Remote embedding providers do not need any
+    # of it, so keep that memory out of constrained encoding containers.
+    from sentence_transformers import SentenceTransformer
+
     return SentenceTransformer(LOCAL_MODEL, device=os.getenv("LOCAL_EMBEDDING_DEVICE"))
 
 

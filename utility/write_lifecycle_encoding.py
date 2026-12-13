@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import re
@@ -34,9 +35,22 @@ STRUCTURAL_FEATURE_NAMES = (
 )
 
 
+def iter_jsonl(path: Path | str):
+    """Yield JSONL rows without retaining the expanded JSON object graph."""
+    path = Path(path)
+    if path.suffix == ".gz":
+        source_handle = gzip.open(path, mode="rt", encoding="utf-8-sig")
+    else:
+        source_handle = path.open(mode="r", encoding="utf-8-sig")
+    with source_handle as source:
+        for line in source:
+            if line.strip():
+                yield json.loads(line)
+
+
 def read_jsonl(path: Path | str) -> list[dict]:
-    with Path(path).open(encoding="utf-8-sig") as source:
-        return [json.loads(line) for line in source if line.strip()]
+    """Compatibility helper for callers that explicitly need all raw rows."""
+    return list(iter_jsonl(path))
 
 
 def clean_text(value: object) -> str:
@@ -293,6 +307,128 @@ def collect_unique_texts(records: Sequence[Mapping]) -> list[str]:
     return result
 
 
+def compact_structured_record(
+    record: Mapping,
+    texts: list[str],
+    text_to_index: dict[str, int],
+) -> dict:
+    """Intern one structured row so repeated state text is released at once."""
+    def intern(text: str) -> int:
+        index = text_to_index.get(text)
+        if index is None:
+            index = len(texts)
+            text_to_index[text] = index
+            texts.append(text)
+        return index
+
+    item = {
+        key: record[key]
+        for key in (
+            "case_id", "group_id", "sample_id", "operation",
+            "operation_name", "state_variant", "split", "factor_targets",
+            "delta_target", "label", "raw_sample_weight", "pair_id",
+            "pair_role", "structural_features",
+        )
+    }
+    for prefix in ("query", "support", "state", "context"):
+        item[f"{prefix}_indices"] = [
+            intern(text) for text in record[f"{prefix}_texts"]
+        ]
+        item[f"{prefix}_times"] = record[f"{prefix}_times"]
+
+    query_casefold = record["query_texts"][0].casefold()
+    item["_neighbor_candidates"] = [
+        (
+            intern(neighbor["text"]),
+            float(neighbor["text"].casefold() == query_casefold),
+            int(neighbor["occurrence_count"]),
+            int(neighbor["tag_match_count"]),
+        )
+        for neighbor in record["neighbor_candidates"]
+    ]
+    return item
+
+
+def finalize_compact_records(
+    records: list[dict], embeddings: np.ndarray, texts: Sequence[str], neighbor_k: int
+) -> list[dict]:
+    """Rank deferred Cue neighbors after the shared embedding matrix exists."""
+    for item in records:
+        candidates = item.pop("_neighbor_candidates")
+        if item["operation_name"] != "WRITE_CUE":
+            item["neighbor_indices"] = []
+            item["neighbor_features"] = []
+            continue
+        query_vector = embeddings[item["query_indices"][0]]
+        ranked = [
+            (float(query_vector @ embeddings[index]), index, exact, occurrence, tag_match)
+            for index, exact, occurrence, tag_match in candidates
+        ]
+        ranked.sort(key=lambda value: (value[0], texts[value[1]]), reverse=True)
+        ranked = ranked[:neighbor_k]
+        item["neighbor_indices"] = [value[1] for value in ranked]
+        item["neighbor_features"] = [
+            [
+                value[0],
+                value[2],
+                scaled_count(value[3]),
+                scaled_count(value[4]),
+                float(value[4] > 0),
+                1.0,
+            ]
+            for value in ranked
+        ]
+    return records
+
+
+def _index_record(
+    record: Mapping,
+    text_to_index: Mapping[str, int],
+    embeddings: np.ndarray,
+    neighbor_k: int,
+) -> dict:
+    item = {
+        key: record[key]
+        for key in (
+            "case_id", "group_id", "sample_id", "operation",
+            "operation_name", "state_variant", "split", "factor_targets",
+            "delta_target", "label", "raw_sample_weight", "sample_weight",
+            "pair_id", "pair_role", "structural_features",
+        )
+    }
+    for prefix in ("query", "support", "state", "context"):
+        item[f"{prefix}_indices"] = [
+            text_to_index[text] for text in record[f"{prefix}_texts"]
+        ]
+        item[f"{prefix}_times"] = record[f"{prefix}_times"]
+    if record["operation_name"] == "WRITE_CUE":
+        query_index = item["query_indices"][0]
+        query_vector = embeddings[query_index]
+        ranked = []
+        for neighbor in record["neighbor_candidates"]:
+            neighbor_index = text_to_index[neighbor["text"]]
+            similarity = float(query_vector @ embeddings[neighbor_index])
+            ranked.append((similarity, neighbor_index, neighbor))
+        ranked.sort(key=lambda value: (value[0], value[2]["text"]), reverse=True)
+        ranked = ranked[:neighbor_k]
+        item["neighbor_indices"] = [value[1] for value in ranked]
+        item["neighbor_features"] = [
+            [
+                value[0],
+                float(value[2]["text"].casefold() == record["query_texts"][0].casefold()),
+                scaled_count(value[2]["occurrence_count"]),
+                scaled_count(value[2]["tag_match_count"]),
+                float(value[2]["tag_match_count"] > 0),
+                1.0,
+            ]
+            for value in ranked
+        ]
+    else:
+        item["neighbor_indices"] = []
+        item["neighbor_features"] = []
+    return item
+
+
 def index_records(
     records: Sequence[Mapping],
     text_to_index: Mapping[str, int],
@@ -301,47 +437,22 @@ def index_records(
 ) -> list[dict]:
     indexed = []
     for record in records:
-        item = {
-            key: record[key]
-            for key in (
-                "case_id", "group_id", "sample_id", "operation",
-                "operation_name", "state_variant", "split", "factor_targets",
-                "delta_target", "label", "raw_sample_weight", "sample_weight",
-                "pair_id", "pair_role", "structural_features",
-            )
-        }
-        for prefix in ("query", "support", "state", "context"):
-            item[f"{prefix}_indices"] = [
-                text_to_index[text] for text in record[f"{prefix}_texts"]
-            ]
-            item[f"{prefix}_times"] = record[f"{prefix}_times"]
-        if record["operation_name"] == "WRITE_CUE":
-            query_index = item["query_indices"][0]
-            query_vector = embeddings[query_index]
-            ranked = []
-            for neighbor in record["neighbor_candidates"]:
-                neighbor_index = text_to_index[neighbor["text"]]
-                similarity = float(query_vector @ embeddings[neighbor_index])
-                ranked.append((similarity, neighbor_index, neighbor))
-            ranked.sort(key=lambda value: (value[0], value[2]["text"]), reverse=True)
-            ranked = ranked[:neighbor_k]
-            item["neighbor_indices"] = [value[1] for value in ranked]
-            item["neighbor_features"] = [
-                [
-                    value[0],
-                    float(value[2]["text"].casefold() == record["query_texts"][0].casefold()),
-                    scaled_count(value[2]["occurrence_count"]),
-                    scaled_count(value[2]["tag_match_count"]),
-                    float(value[2]["tag_match_count"] > 0),
-                    1.0,
-                ]
-                for value in ranked
-            ]
-        else:
-            item["neighbor_indices"] = []
-            item["neighbor_features"] = []
-        indexed.append(item)
+        indexed.append(_index_record(record, text_to_index, embeddings, neighbor_k))
     return indexed
+
+
+def index_records_in_place(
+    records: list[dict],
+    text_to_index: Mapping[str, int],
+    embeddings: np.ndarray,
+    neighbor_k: int,
+) -> list[dict]:
+    """Replace verbose text records one by one to bound conversion memory."""
+    for index in range(len(records)):
+        records[index] = _index_record(
+            records[index], text_to_index, embeddings, neighbor_k
+        )
+    return records
 
 
 def validate_embedding_matrix(texts: Sequence[str], embeddings: np.ndarray) -> np.ndarray:
@@ -370,13 +481,79 @@ def build_bundle(
     neighbor_k: int = 8,
 ) -> dict:
     records = [structured_text_record(row) for row in finalized_rows]
+    return build_bundle_from_structured(
+        records, embeddings, texts, embedding_provider, embedding_model,
+        weight_mode=weight_mode,
+        weight_cap=weight_cap,
+        storage_dtype=storage_dtype,
+        neighbor_k=neighbor_k,
+    )
+
+
+def build_bundle_from_structured(
+    records: list[dict],
+    embeddings: np.ndarray,
+    texts: Sequence[str],
+    embedding_provider: str,
+    embedding_model: str,
+    weight_mode: str = "sqrt",
+    weight_cap: float = 5.0,
+    storage_dtype: torch.dtype = torch.float16,
+    neighbor_k: int = 8,
+) -> dict:
+    """Build a bundle while destructively compacting structured records."""
     weight_config = transform_sample_weights(records, weight_mode, weight_cap)
     expected_texts = collect_unique_texts(records)
     if list(texts) != expected_texts:
         raise ValueError("embedding text order does not match structured records")
     matrix = validate_embedding_matrix(texts, embeddings)
     text_to_index = {text: index for index, text in enumerate(texts)}
-    indexed = index_records(records, text_to_index, matrix, neighbor_k)
+    indexed = index_records_in_place(records, text_to_index, matrix, neighbor_k)
+    return {
+        "schema_version": ENCODING_SCHEMA_VERSION,
+        "source_schema_version": SCHEMA_VERSION,
+        "factor_names": list(FACTOR_NAMES),
+        "operation_ids": dict(OPERATION_IDS),
+        "embedding_provider": embedding_provider,
+        "embedding_model": embedding_model,
+        "embedding_dim": int(matrix.shape[1]),
+        "temporal_dim": 6,
+        "structural_feature_names": list(STRUCTURAL_FEATURE_NAMES),
+        "structural_dim": len(STRUCTURAL_FEATURE_NAMES),
+        "neighbor_k": neighbor_k,
+        "input_dim": int(matrix.shape[1] + 6),
+        "embedding_texts": list(texts),
+        "embeddings": torch.as_tensor(matrix, dtype=storage_dtype),
+        "records": indexed,
+        "weight_config": weight_config,
+        "counts": {
+            "records": len(indexed),
+            "unique_texts": len(texts),
+            "by_operation_label": {
+                f"{OPERATION_NAMES[operation]}:{label}": count
+                for (operation, label), count in Counter(
+                    (record["operation"], record["label"]) for record in indexed
+                ).items()
+            },
+        },
+    }
+
+
+def build_bundle_from_compact(
+    records: list[dict],
+    embeddings: np.ndarray,
+    texts: Sequence[str],
+    embedding_provider: str,
+    embedding_model: str,
+    weight_mode: str = "sqrt",
+    weight_cap: float = 5.0,
+    storage_dtype: torch.dtype = torch.float16,
+    neighbor_k: int = 8,
+) -> dict:
+    """Build a bundle from streaming-interned records with low peak memory."""
+    weight_config = transform_sample_weights(records, weight_mode, weight_cap)
+    matrix = validate_embedding_matrix(texts, embeddings)
+    indexed = finalize_compact_records(records, matrix, texts, neighbor_k)
     return {
         "schema_version": ENCODING_SCHEMA_VERSION,
         "source_schema_version": SCHEMA_VERSION,

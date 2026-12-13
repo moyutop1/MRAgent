@@ -3,24 +3,29 @@
 from __future__ import annotations
 
 from collections import Counter
+import math
+import random
 from typing import Sequence
 
 import torch
 from torch.nn import functional as F
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, Sampler
 
 from utility.write_lifecycle_encoding import ENCODING_SCHEMA_VERSION, OPERATION_NAMES
 
 
 class IndexedLifecycleDataset(Dataset):
     def __init__(self, bundle: dict):
-        if bundle.get("schema_version") != ENCODING_SCHEMA_VERSION:
+        if bundle.get("schema_version") not in {
+            ENCODING_SCHEMA_VERSION, "write-lifecycle-indexed-embeddings-v1"
+        }:
             raise ValueError(
                 f"unsupported bundle schema {bundle.get('schema_version')!r}"
             )
         self.embeddings = bundle["embeddings"]
         self.records = bundle["records"]
         self.input_dim = int(bundle["input_dim"])
+        self.structural_dim = int(bundle.get("structural_dim", 0))
 
     def __len__(self) -> int:
         return len(self.records)
@@ -35,18 +40,67 @@ class IndexedLifecycleDataset(Dataset):
 
     def __getitem__(self, index: int) -> dict:
         record = self.records[index]
+        if record.get("neighbor_indices"):
+            indices = torch.tensor(record["neighbor_indices"], dtype=torch.long)
+            neighbor = torch.cat((
+                self.embeddings.index_select(0, indices).float(),
+                torch.tensor(record["neighbor_features"], dtype=torch.float32),
+            ), dim=1)
+        else:
+            neighbor = torch.empty((0, self.input_dim), dtype=torch.float32)
         return {
             "query": self._features(record, "query"),
             "support": self._features(record, "support"),
             "state": self._features(record, "state"),
             "context": self._features(record, "context"),
+            "neighbor": neighbor,
+            "structural_features": torch.tensor(
+                record.get("structural_features") or [], dtype=torch.float32
+            ),
             "operation": int(record["operation"]),
             "factor_targets": torch.tensor(record["factor_targets"], dtype=torch.float32),
             "delta_target": float(record["delta_target"]),
             "label": float(record["label"]),
             "sample_weight": float(record["sample_weight"]),
             "case_id": record["case_id"],
+            "pair_id": record.get("pair_id", record["case_id"]),
+            "pair_role": record.get("pair_role", "unpaired"),
         }
+
+
+class PairBatchSampler(Sampler[list[int]]):
+    """Keep natural/counterfactual records for one candidate in one batch."""
+
+    def __init__(self, records: Sequence[dict], batch_size: int, seed: int = 7):
+        if batch_size < 2:
+            raise ValueError("pair-aware batch size must be at least 2")
+        grouped = {}
+        for index, record in enumerate(records):
+            grouped.setdefault(record.get("pair_id", record["case_id"]), []).append(index)
+        if any(len(unit) > 2 for unit in grouped.values()):
+            raise ValueError("a lifecycle pair contains more than two records")
+        self.units = list(grouped.values())
+        self.batch_size = batch_size
+        self.seed = seed
+        self.epoch = 0
+        self.record_count = len(records)
+
+    def __iter__(self):
+        units = [list(unit) for unit in self.units]
+        rng = random.Random(self.seed + self.epoch)
+        self.epoch += 1
+        rng.shuffle(units)
+        batch = []
+        for unit in units:
+            if batch and len(batch) + len(unit) > self.batch_size:
+                yield batch
+                batch = []
+            batch.extend(unit)
+        if batch:
+            yield batch
+
+    def __len__(self) -> int:
+        return math.ceil(self.record_count / self.batch_size)
 
 
 def _pad_sequences(values: Sequence[torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
@@ -64,7 +118,7 @@ def _pad_sequences(values: Sequence[torch.Tensor]) -> tuple[torch.Tensor, torch.
 
 def collate_lifecycle(batch: Sequence[dict]) -> dict:
     result = {}
-    for field in ("query", "support", "state", "context"):
+    for field in ("query", "support", "state", "context", "neighbor"):
         result[field], result[f"{field}_mask"] = _pad_sequences(
             [item[field] for item in batch]
         )
@@ -74,7 +128,12 @@ def collate_lifecycle(batch: Sequence[dict]) -> dict:
         "delta_target": torch.tensor([item["delta_target"] for item in batch]),
         "label": torch.tensor([item["label"] for item in batch]),
         "sample_weight": torch.tensor([item["sample_weight"] for item in batch]),
+        "structural_features": torch.stack([
+            item["structural_features"] for item in batch
+        ]),
         "case_id": [item["case_id"] for item in batch],
+        "pair_id": [item["pair_id"] for item in batch],
+        "pair_role": [item["pair_role"] for item in batch],
     })
     return result
 
@@ -92,6 +151,8 @@ def forward_batch(model, batch: dict) -> dict:
         batch["support"], batch["support_mask"],
         batch["state"], batch["state_mask"],
         batch["context"], batch["context_mask"],
+        batch["neighbor"], batch["neighbor_mask"],
+        batch["structural_features"],
         batch["operation"],
     )
 
@@ -99,13 +160,18 @@ def forward_batch(model, batch: dict) -> dict:
 def lifecycle_loss(
     outputs: dict,
     batch: dict,
-    classification_weight: float,
+    sign_weight: float,
     delta_weight: float,
     factor_weight: float,
+    pair_weight: float = 1.0,
+    sign_margin: float = 0.10,
+    uncertainty_band: float = 0.10,
 ) -> tuple[torch.Tensor, dict[str, float]]:
-    classification = F.binary_cross_entropy_with_logits(
-        outputs["utility_logit"], batch["label"], reduction="none"
-    )
+    signed_label = batch["label"] * 2.0 - 1.0
+    confidence = (batch["delta_target"].abs() / uncertainty_band).clamp(0.0, 1.0)
+    sign = F.relu(
+        sign_margin - signed_label * outputs["delta_utility"]
+    ) * confidence
     delta = F.smooth_l1_loss(
         outputs["delta_utility"], batch["delta_target"], reduction="none"
     )
@@ -113,16 +179,40 @@ def lifecycle_loss(
         outputs["factor_scores"], batch["factor_targets"], reduction="none"
     ).mean(dim=1)
     per_example = (
-        classification_weight * classification
+        sign_weight * sign
         + delta_weight * delta
         + factor_weight * factors
     )
     weights = batch["sample_weight"]
-    loss = (per_example * weights).sum() / weights.sum().clamp_min(1e-8)
+    pointwise = (per_example * weights).sum() / weights.sum().clamp_min(1e-8)
+
+    pair_losses = []
+    by_pair = {}
+    for index, (pair_id, role) in enumerate(zip(batch["pair_id"], batch["pair_role"])):
+        by_pair.setdefault(pair_id, {})[role] = index
+    for roles in by_pair.values():
+        if "natural" not in roles or "counterfactual" not in roles:
+            continue
+        natural = roles["natural"]
+        counter = roles["counterfactual"]
+        predicted_change = (
+            outputs["delta_utility"][counter] - outputs["delta_utility"][natural]
+        )
+        target_change = (
+            batch["delta_target"][counter] - batch["delta_target"][natural]
+        )
+        pair_losses.append(F.smooth_l1_loss(predicted_change, target_change))
+    pair = (
+        torch.stack(pair_losses).mean()
+        if pair_losses else outputs["delta_utility"].new_zeros(())
+    )
+    loss = pointwise + pair_weight * pair
     return loss, {
-        "classification": float(classification.mean().detach()),
+        "sign": float(sign.mean().detach()),
         "delta": float(delta.mean().detach()),
         "factors": float(factors.mean().detach()),
+        "pair": float(pair.detach()),
+        "pairs": len(pair_losses),
     }
 
 

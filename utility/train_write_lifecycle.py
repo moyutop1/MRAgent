@@ -18,6 +18,7 @@ if __package__ in (None, ""):
 from utility.write_lifecycle_model import LifecycleUtilityModel
 from utility.write_lifecycle_training import (
     IndexedLifecycleDataset,
+    PairBatchSampler,
     collate_lifecycle,
     forward_batch,
     lifecycle_loss,
@@ -79,17 +80,22 @@ def main() -> int:
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--weight-decay", type=float, default=1e-2)
-    parser.add_argument("--classification-weight", type=float, default=1.0)
+    parser.add_argument("--sign-weight", type=float, default=1.0)
     parser.add_argument("--delta-weight", type=float, default=1.0)
     parser.add_argument("--factor-weight", type=float, default=0.5)
+    parser.add_argument("--pair-weight", type=float, default=1.0)
+    parser.add_argument("--sign-margin", type=float, default=0.10)
+    parser.add_argument("--uncertainty-band", type=float, default=0.10)
     parser.add_argument("--grad-clip", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--device")
     parser.add_argument("--num-workers", type=int, default=0)
     parser.add_argument("--save-predictions", action="store_true")
     args = parser.parse_args()
-    if args.epochs < 1 or args.batch_size < 1:
+    if args.epochs < 1 or args.batch_size < 2:
         raise ValueError("epochs and batch-size must be positive")
+    if args.sign_margin < 0 or args.uncertainty_band <= 0:
+        raise ValueError("sign-margin must be non-negative and uncertainty-band positive")
     seed_everything(args.seed)
     device = torch.device(
         args.device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -98,14 +104,15 @@ def main() -> int:
     dataset = IndexedLifecycleDataset(bundle)
     if any(record.get("split") != "train" for record in bundle["records"]):
         raise ValueError("this all-train command requires every record split=train")
+    pair_sampler = PairBatchSampler(
+        bundle["records"], args.batch_size, seed=args.seed
+    )
     train_loader = DataLoader(
         dataset,
-        batch_size=args.batch_size,
-        shuffle=True,
+        batch_sampler=pair_sampler,
         num_workers=args.num_workers,
         pin_memory=device.type == "cuda",
         collate_fn=collate_lifecycle,
-        generator=torch.Generator().manual_seed(args.seed),
     )
     evaluation_loader = DataLoader(
         dataset,
@@ -121,6 +128,7 @@ def main() -> int:
         hidden_dim=args.hidden_dim,
         num_heads=args.heads,
         dropout=args.dropout,
+        structural_dim=dataset.structural_dim,
     ).to(device)
     if any("operation_embedding" in name for name, _ in model.named_parameters()):
         raise RuntimeError("lifecycle model must not contain an operation embedding")
@@ -130,8 +138,11 @@ def main() -> int:
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     history_path = output.with_suffix(output.suffix + ".history.jsonl")
+    last_path = output.with_name(output.stem + ".last" + output.suffix)
+    delta_path = output.with_name(output.stem + ".best_delta" + output.suffix)
     history_path.write_text("", encoding="utf-8")
-    best_loss = float("inf")
+    best_balanced = float("-inf")
+    best_delta = float("inf")
     print(
         f"device={device} records={len(dataset)} input_dim={dataset.input_dim} "
         f"embedding={bundle['embedding_provider']}/{bundle['embedding_model']} "
@@ -140,7 +151,10 @@ def main() -> int:
 
     for epoch in range(1, args.epochs + 1):
         model.train()
-        totals = {"loss": 0.0, "classification": 0.0, "delta": 0.0, "factors": 0.0}
+        totals = {
+            "loss": 0.0, "sign": 0.0, "delta": 0.0,
+            "factors": 0.0, "pair": 0.0, "pairs": 0.0,
+        }
         examples = 0
         for batch in train_loader:
             batch_size = len(batch["case_id"])
@@ -149,9 +163,12 @@ def main() -> int:
             outputs = forward_batch(model, batch)
             loss, components = lifecycle_loss(
                 outputs, batch,
-                args.classification_weight,
+                args.sign_weight,
                 args.delta_weight,
                 args.factor_weight,
+                args.pair_weight,
+                args.sign_margin,
+                args.uncertainty_band,
             )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
@@ -172,53 +189,64 @@ def main() -> int:
             target.write(json.dumps(summary, ensure_ascii=False) + "\n")
         print(
             f"epoch={epoch} loss={summary['loss']['loss']:.4f} "
-            f"classification={summary['loss']['classification']:.4f} "
+            f"sign={summary['loss']['sign']:.4f} "
             f"delta={summary['loss']['delta']:.4f} "
             f"factors={summary['loss']['factors']:.4f} "
+            f"pair={summary['loss']['pair']:.4f} "
             f"accuracy={train_metrics['accuracy']:.4f} "
             f"balanced_accuracy={train_metrics['balanced_accuracy']:.4f} "
             f"delta_mae={train_metrics['delta_mae']:.4f} "
             f"factor_mae={train_metrics['factor_mae']:.4f}"
         )
-        if summary["loss"]["loss"] < best_loss:
-            best_loss = summary["loss"]["loss"]
-            torch.save({
-                "schema_version": "write-lifecycle-checkpoint-v1",
-                "config": model.checkpoint_config(),
-                "model_state": model.state_dict(),
-                "epoch": epoch,
-                "train_loss": best_loss,
-                "train_metrics": train_metrics,
-                "factor_names": bundle["factor_names"],
-                "operation_ids": bundle["operation_ids"],
-                "embedding_provider": bundle["embedding_provider"],
-                "embedding_model": bundle["embedding_model"],
-                "weight_config": bundle["weight_config"],
-                "loss_weights": {
-                    "classification": args.classification_weight,
-                    "delta": args.delta_weight,
-                    "factors": args.factor_weight,
-                },
-                "decision_rule": "KEEP iff delta_utility > 0",
-                "operation_routing": "parameter-free structured routing; shared parameters",
-            }, output)
-            if args.save_predictions:
-                predictions_path = output.with_suffix(output.suffix + ".predictions.jsonl")
-                with predictions_path.open("w", encoding="utf-8") as target:
-                    for row in prediction_rows:
-                        target.write(json.dumps(row, ensure_ascii=False) + "\n")
+        checkpoint = {
+            "schema_version": "write-lifecycle-checkpoint-v2",
+            "config": model.checkpoint_config(),
+            "model_state": model.state_dict(),
+            "epoch": epoch,
+            "train_loss": summary["loss"]["loss"],
+            "train_metrics": train_metrics,
+            "factor_names": bundle["factor_names"],
+            "operation_ids": bundle["operation_ids"],
+            "embedding_provider": bundle["embedding_provider"],
+            "embedding_model": bundle["embedding_model"],
+            "weight_config": bundle["weight_config"],
+            "loss_weights": {
+                "sign": args.sign_weight,
+                "delta": args.delta_weight,
+                "factors": args.factor_weight,
+                "pair": args.pair_weight,
+                "sign_margin": args.sign_margin,
+                "uncertainty_band": args.uncertainty_band,
+            },
+            "decision_rule": "KEEP iff delta_utility > 0",
+            "operation_routing": "parameter-free structured routing; shared parameters",
+        }
+        torch.save(checkpoint, last_path)
+        if train_metrics["balanced_accuracy"] > best_balanced:
+            best_balanced = train_metrics["balanced_accuracy"]
+            torch.save(checkpoint, output)
+        if train_metrics["delta_mae"] < best_delta:
+            best_delta = train_metrics["delta_mae"]
+            torch.save(checkpoint, delta_path)
+        if args.save_predictions and train_metrics["balanced_accuracy"] >= best_balanced:
+            predictions_path = output.with_suffix(output.suffix + ".predictions.jsonl")
+            with predictions_path.open("w", encoding="utf-8") as target:
+                for row in prediction_rows:
+                    target.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     checkpoint = torch.load(output, map_location="cpu", weights_only=False)
     metrics_path = output.with_suffix(output.suffix + ".metrics.json")
     metrics_path.write_text(json.dumps({
         "checkpoint": str(output),
-        "best_epoch_by_training_loss": checkpoint["epoch"],
+        "best_epoch_by_training_balanced_accuracy": checkpoint["epoch"],
         "train_loss": checkpoint["train_loss"],
         "train_metrics": checkpoint["train_metrics"],
         "no_validation_or_test_by_request": True,
         "history": str(history_path),
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"checkpoint: {output}")
+    print(f"best_delta_checkpoint: {delta_path}")
+    print(f"last_checkpoint: {last_path}")
     print(f"history: {history_path}")
     print(f"metrics: {metrics_path}")
     return 0

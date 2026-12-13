@@ -19,7 +19,9 @@ from utility.write_lifecycle_training import IndexedLifecycleDataset, collate_li
 
 
 def validate_compatibility(bundle: dict, checkpoint: dict) -> None:
-    if checkpoint.get("schema_version") != "write-lifecycle-checkpoint-v1":
+    if checkpoint.get("schema_version") not in {
+        "write-lifecycle-checkpoint-v1", "write-lifecycle-checkpoint-v2"
+    }:
         raise ValueError(
             f"unsupported checkpoint schema {checkpoint.get('schema_version')!r}"
         )
@@ -90,6 +92,10 @@ def main() -> int:
                 "group_id": record["group_id"],
                 "sample_id": record["sample_id"],
                 "state_variant": record["state_variant"],
+                "pair_id": record.get("pair_id"),
+                "pair_role": record.get("pair_role"),
+                "structural_features": record.get("structural_features", []),
+                "neighbor_count": len(record.get("neighbor_indices") or []),
                 "split": record["split"],
                 "sample_weight": record["sample_weight"],
                 "raw_sample_weight": record["raw_sample_weight"],

@@ -19,23 +19,24 @@ python -m utility.build_write_lifecycle_data prepare \
   --dataset data/dataset_locomo.json \
   --baseline-dir data/locomo/MRAgent_baseline \
   --samples conv-26 conv-41 \
-  --output data/utility/write_lifecycle/locomo_26_41_groups.jsonl
+  --output data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz
 ```
 
 Each group is one event under one memory-state variant. The natural state is
 always present. By default, a matched counterfactual state is also generated,
-giving an initial 50% natural / 20% omission / 20% contamination / 10% swap
-target mix. Early empty states can fall back to contamination, and the actual
-mix is printed and recorded. Model-rollout states must be added after training
-the first model; they cannot be generated honestly at bootstrap time.
+using exact coverage, covering omission, Cue+Tag saturation, or a hard
+distractor. Every event has exactly one natural and one counterfactual group.
+The prepared v2 groups also contain exact pre-commit Cue existence, Cue degree,
+and Cue+Tag edge statistics. Construction metadata and synthetic ids are removed
+from the public judge payload.
 
 Grounding uses the exact LoCoMo `origin` turn plus a two-turn context radius.
 This supports pronoun resolution performed by rewrite while never exposing a
 later conversation session.
 
 The natural visible state is the top 20 candidate-relevant prior memories,
-restored to chronological order. A contamination state can contain one extra
-prior distractor. `state_summary.full_memory_count` retains the full-set size.
+restored to chronological order. A counterfactual can contain one extra memory.
+`state_summary.full_memory_count` retains the full-set size.
 Change `--state-limit` if an ablation requires a different context size.
 
 ## 2. Smoke-test and run the judge
@@ -45,10 +46,10 @@ skipped. Start with a small run:
 
 ```bash
 python -m utility.build_write_lifecycle_data judge \
-  --input data/utility/write_lifecycle/locomo_26_41_groups.jsonl \
-  --output data/utility/write_lifecycle/locomo_26_41_judged.jsonl \
-  --provider openrouter \
-  --model openai/gpt-4o-mini \
+  --input data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_26_41_judged_v2_deepseek.jsonl \
+  --provider deepseek \
+  --model deepseek-chat \
   --max-cases 10 \
   --workers 2
 ```
@@ -57,11 +58,11 @@ Inspect those ten rows, then resume without `--max-cases`:
 
 ```bash
 python -m utility.build_write_lifecycle_data judge \
-  --input data/utility/write_lifecycle/locomo_26_41_groups.jsonl \
-  --output data/utility/write_lifecycle/locomo_26_41_judged.jsonl \
-  --provider openrouter \
-  --model openai/gpt-4o-mini \
-  --workers 8 \
+  --input data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_26_41_judged_v2_deepseek.jsonl \
+  --provider deepseek \
+  --model deepseek-chat \
+  --workers 2 \
   --continue-on-error
 ```
 
@@ -73,15 +74,15 @@ one output file.
 
 ```bash
 python -m utility.build_write_lifecycle_data finalize \
-  --input data/utility/write_lifecycle/locomo_26_41_judged.jsonl \
-  --prepared-input data/utility/write_lifecycle/locomo_26_41_groups.jsonl \
-  --output data/utility/write_lifecycle/locomo_26_train_41_test.jsonl \
+  --input data/utility/write_lifecycle/locomo_26_41_judged_v2_deepseek.jsonl \
+  --prepared-input data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_26_train_41_test_v2.jsonl \
   --test-sample conv-41
 
 python -m utility.build_write_lifecycle_data finalize \
-  --input data/utility/write_lifecycle/locomo_26_41_judged.jsonl \
-  --prepared-input data/utility/write_lifecycle/locomo_26_41_groups.jsonl \
-  --output data/utility/write_lifecycle/locomo_41_train_26_test.jsonl \
+  --input data/utility/write_lifecycle/locomo_26_41_judged_v2_deepseek.jsonl \
+  --prepared-input data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_41_train_26_test_v2.jsonl \
   --test-sample conv-26
 ```
 
@@ -95,9 +96,9 @@ training set instead:
 
 ```bash
 python -m utility.build_write_lifecycle_data finalize \
-  --input data/utility/write_lifecycle/locomo_26_41_judged_deepseek.jsonl \
-  --prepared-input data/utility/write_lifecycle/locomo_26_41_groups.jsonl \
-  --output data/utility/write_lifecycle/locomo_26_41_train_all.jsonl \
+  --input data/utility/write_lifecycle/locomo_26_41_judged_v2_deepseek.jsonl \
+  --prepared-input data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_26_41_train_all_v2.jsonl \
   --all-train
 ```
 
@@ -122,11 +123,12 @@ export EMBEDDING_PROVIDER=openrouter
 export OPENROUTER_EMBEDDING_MODEL=openai/text-embedding-3-large
 
 python -m utility.encode_write_lifecycle_data \
-  --input data/utility/write_lifecycle/locomo_26_41_train_all.jsonl \
-  --output data/utility/write_lifecycle/locomo_26_41_train_all.pt \
+  --input data/utility/write_lifecycle/locomo_26_41_train_all_v2.jsonl \
+  --output data/utility/write_lifecycle/locomo_26_41_train_all_v2.pt \
   --batch-size 64 \
   --weight-mode sqrt \
-  --weight-cap 5
+  --weight-cap 5 \
+  --neighbor-k 8
 ```
 
 The default cache path is `<output>.embeddings.pt`. It is updated every five
@@ -139,6 +141,11 @@ The encoder performs parameter-free operation routing:
 - `WRITE_CUE`: Cue is the query; Tag and Content are candidate support.
 - `WRITE_TAG_CONTENT`: Tag and Content are the query; accepted Cues are support.
 
+For `WRITE_CUE`, the encoder ranks Cue strings from the candidate-relevant state
+with the configured embedding model and supplies the Top-K neighbors together
+with exact-match, occurrence, and same-Tag features. Exact full-graph Cue and
+Cue+Tag existence remains a separate deterministic input.
+
 Memory items and source turns remain separate sequences. No operation embedding
 or operation text prefix is added. The raw inverse-frequency weights are square
 rooted, capped at 5 before normalization, and normalized to mean one.
@@ -147,22 +154,30 @@ rooted, capped at 5 before normalization, and normalized to mean one.
 
 ```bash
 python -m utility.train_write_lifecycle \
-  --data data/utility/write_lifecycle/locomo_26_41_train_all.pt \
-  --output result/utility/write_lifecycle_26_41_train_all.pt \
+  --data data/utility/write_lifecycle/locomo_26_41_train_all_v2.pt \
+  --output result/utility/write_lifecycle_26_41_train_all_v2.pt \
   --epochs 12 \
   --batch-size 64 \
   --hidden-dim 384 \
-  --heads 6
+  --heads 6 \
+  --sign-weight 1 \
+  --delta-weight 1 \
+  --factor-weight 0.5 \
+  --pair-weight 1 \
+  --sign-margin 0.10 \
+  --uncertainty-band 0.10
 ```
 
 Both operation routes share the entire projection, attention stack, seven-factor
 head, and signed-utility head. Operation selects the structured query/support
-route but has no learned embedding. Training jointly optimizes KEEP/DROP BCE,
-signed utility Smooth L1, and seven-factor Smooth L1. KEEP is always derived as
+route but has no learned embedding. Training jointly optimizes a sign-margin
+loss, signed utility Smooth L1, seven-factor Smooth L1, and paired
+natural-counterfactual delta-change loss. KEEP is always derived as
 `delta_utility > 0`, so classification and signed utility cannot disagree at
-inference. With `--all-train`, checkpoint selection is necessarily based on
-training loss and the metrics file explicitly records that no validation/test
-evaluation was performed.
+inference. Near-zero targets receive proportionally weaker sign supervision.
+The primary checkpoint is selected by training balanced accuracy, with separate
+`.best_delta.pt` and `.last.pt` checkpoints also saved. With `--all-train`, all
+of these remain in-sample criteria and no validation/test claim is made.
 
 ## 6. Export predictions from an existing checkpoint
 
@@ -170,9 +185,9 @@ No retraining is required to obtain per-record diagnostics:
 
 ```bash
 python -m utility.export_write_lifecycle_predictions \
-  --data data/utility/write_lifecycle/locomo_26_41_train_all.pt \
-  --checkpoint result/utility/write_lifecycle_26_41_train_all.pt \
-  --output result/utility/write_lifecycle_26_41_train_all.pt.predictions.jsonl \
+  --data data/utility/write_lifecycle/locomo_26_41_train_all_v2.pt \
+  --checkpoint result/utility/write_lifecycle_26_41_train_all_v2.pt \
+  --output result/utility/write_lifecycle_26_41_train_all_v2.pt.predictions.jsonl \
   --batch-size 64
 ```
 

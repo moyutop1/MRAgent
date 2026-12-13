@@ -9,6 +9,7 @@ conditioned on the accepted Cue links.
 from __future__ import annotations
 
 import hashlib
+import gzip
 import json
 import math
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 
-SCHEMA_VERSION = "write-lifecycle-v1"
+SCHEMA_VERSION = "write-lifecycle-v2"
 FACTOR_NAMES = (
     "grounding",
     "context_alignment",
@@ -34,14 +35,24 @@ SOURCE_CONTEXT_RADIUS = 2
 
 def read_jsonl(path: Path | str) -> list[dict]:
     path = Path(path)
-    with path.open(encoding="utf-8-sig") as source:
+    source = (
+        gzip.open(path, "rt", encoding="utf-8-sig")
+        if path.suffix == ".gz"
+        else path.open(encoding="utf-8-sig")
+    )
+    with source:
         return [json.loads(line) for line in source if line.strip()]
 
 
 def write_jsonl(path: Path | str, rows: Iterable[Mapping]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as target:
+    target = (
+        gzip.open(path, "wt", encoding="utf-8")
+        if path.suffix == ".gz"
+        else path.open("w", encoding="utf-8")
+    )
+    with target:
         for row in rows:
             target.write(json.dumps(row, ensure_ascii=False) + "\n")
 
@@ -277,6 +288,51 @@ def public_memory_item(event: Mapping) -> dict:
     }
 
 
+def item_cues(item: Mapping) -> list[str]:
+    return list(item.get("cue_candidates") or item.get("cues") or [])
+
+
+def cue_graph_features(candidate: Mapping, full_state: Sequence[Mapping]) -> list[dict]:
+    """Exact pre-commit graph facts for each proposed Cue.
+
+    Semantic Top-K neighbors are derived later from the visible state with the
+    configured embedding model.  Exact existence and Cue+Tag relations must not
+    depend on an approximate embedding lookup.
+    """
+    candidate_tag = normalized_text(candidate.get("tag"))
+    candidate_content_tokens = tokens(candidate.get("content"))
+    features = []
+    for cue in candidate.get("cue_candidates") or candidate.get("cues") or []:
+        cue_key = normalized_text(cue)
+        matching = [
+            item for item in full_state
+            if cue_key in {normalized_text(value) for value in item_cues(item)}
+        ]
+        matching_tag = [
+            item for item in matching
+            if normalized_text(item.get("tag")) == candidate_tag
+        ]
+        tag_contents = [tokens(item.get("content")) for item in matching_tag]
+        max_similarity = max(
+            (_jaccard(candidate_content_tokens, value) for value in tag_contents),
+            default=0.0,
+        )
+        features.append({
+            "cue": cue,
+            "cue_exact_exists": bool(matching),
+            "cue_degree": len({
+                (normalized_text(item.get("tag")), normalized_text(item.get("content")))
+                for item in matching
+            }),
+            "cue_tag_count": len({normalized_text(item.get("tag")) for item in matching}),
+            "cue_content_count": len({normalized_text(item.get("content")) for item in matching}),
+            "cue_tag_exact_exists": bool(matching_tag),
+            "cue_tag_edge_count": len(matching_tag),
+            "cue_tag_content_max_similarity": round(max_similarity, 6),
+        })
+    return features
+
+
 def select_local_state(
     candidate: Mapping, prior_events: Sequence[Mapping], limit: int
 ) -> list[dict]:
@@ -319,18 +375,26 @@ def _hard_decoy(
 
 
 def choose_counterfactual_type(memory_id: str) -> str:
-    """Initial offline mix: 40% omission, 40% contamination, 20% swap.
-
-    With one natural and one counterfactual group per event, the full mix is
-    50/20/20/10.  Model-rollout states are intentionally a later augmentation,
-    because they cannot exist before a first model is trained.
-    """
+    """Choose one controlled state edit for each natural proposal."""
     value = stable_fraction(memory_id)
-    if value < 0.4:
-        return "omission"
-    if value < 0.8:
-        return "contamination"
-    return "swap"
+    if value < 0.40:
+        return "exact_coverage"
+    if value < 0.70:
+        return "covering_omission"
+    if value < 0.90:
+        return "cue_tag_saturation"
+    return "hard_distractor"
+
+
+def _synthetic_item(candidate: Mapping, variant: str, content: str | None = None) -> dict:
+    return {
+        "memory_id": f"synthetic:{variant}:{candidate['memory_id']}",
+        "cues": list(candidate.get("cue_candidates") or []),
+        "tag": candidate["tag"],
+        "content": content if content is not None else candidate["content"],
+        "origin": candidate["origin"],
+        "conversation_time": candidate.get("conversation_time"),
+    }
 
 
 def perturb_state(
@@ -344,36 +408,51 @@ def perturb_state(
     excluded = {item["memory_id"] for item in state}
     decoy = _hard_decoy(candidate, all_events, excluded)
 
-    if variant == "omission" and state:
-        scored = [
-            (relevance_score(candidate, item, len(state) - index), index)
-            for index, item in enumerate(state)
-        ]
-        _, remove_index = max(scored)
-        removed = state.pop(remove_index)
-        metadata["removed_memory_id"] = removed["memory_id"]
-    elif variant == "contamination" and decoy is not None:
+    if variant == "exact_coverage":
+        inserted = _synthetic_item(candidate, variant)
+        state.append(inserted)
+        metadata["inserted_memory_id"] = inserted["memory_id"]
+        metadata["inserted_item"] = inserted
+        metadata["structural_insert"] = True
+    elif variant == "covering_omission" and state:
+        candidate_cues = {normalized_text(value) for value in candidate.get("cue_candidates") or []}
+        eligible = []
+        for index, item in enumerate(state):
+            shared_cue = bool(candidate_cues & {normalized_text(value) for value in item_cues(item)})
+            same_tag = normalized_text(candidate.get("tag")) == normalized_text(item.get("tag"))
+            content_similarity = _jaccard(tokens(candidate.get("content")), tokens(item.get("content")))
+            if content_similarity >= 0.35 or (shared_cue and same_tag):
+                eligible.append((
+                    relevance_score(candidate, item, len(state) - index), index
+                ))
+        if eligible:
+            _, remove_index = max(eligible)
+            removed = state.pop(remove_index)
+            metadata["removed_memory_id"] = removed["memory_id"]
+        else:
+            variant = "exact_coverage"
+            inserted = _synthetic_item(candidate, variant)
+            state.append(inserted)
+            metadata["inserted_memory_id"] = inserted["memory_id"]
+            metadata["inserted_item"] = inserted
+            metadata["structural_insert"] = True
+    elif variant == "cue_tag_saturation" and decoy is not None:
+        inserted = _synthetic_item(candidate, variant, content=decoy["content"])
+        state.append(inserted)
+        metadata["inserted_memory_id"] = inserted["memory_id"]
+        metadata["inserted_item"] = inserted
+        metadata["structural_insert"] = True
+    elif variant == "hard_distractor" and decoy is not None:
         state.append(decoy)
         metadata["inserted_memory_id"] = decoy["memory_id"]
-    elif variant == "swap" and state and decoy is not None:
-        scored = [
-            (relevance_score(candidate, item, len(state) - index), index)
-            for index, item in enumerate(state)
-        ]
-        _, replace_index = max(scored)
-        removed = state[replace_index]
-        state[replace_index] = decoy
-        metadata["removed_memory_id"] = removed["memory_id"]
-        metadata["inserted_memory_id"] = decoy["memory_id"]
+        metadata["structural_insert"] = False
     else:
-        # Empty early states cannot support omission/swap.  Use a hard decoy
-        # when available and record the effective variant for auditing.
-        if decoy is not None:
-            state.append(decoy)
-            metadata["inserted_memory_id"] = decoy["memory_id"]
-            variant = "contamination"
-        else:
-            variant = "natural"
+        variant = "exact_coverage"
+        inserted = _synthetic_item(candidate, variant)
+        state.append(inserted)
+        metadata["inserted_memory_id"] = inserted["memory_id"]
+        metadata["inserted_item"] = inserted
+        metadata["structural_insert"] = True
     metadata["effective_variant"] = variant
     return state, metadata
 
@@ -384,6 +463,7 @@ def make_group(
     full_state_size: int,
     variant: str,
     perturbation: Mapping | None = None,
+    full_state: Sequence[Mapping] | None = None,
 ) -> dict:
     group_id = f"{event['memory_id']}:STATE:{variant}"
     return {
@@ -403,6 +483,9 @@ def make_group(
             "cues": list(event.get("cue_candidates") or []),
             "tag": event["tag"],
             "content": event["content"],
+            "cue_graph_features": cue_graph_features(
+                event, list(full_state or [])
+            ),
         },
         "memory_state": list(state),
         "state_summary": {
@@ -422,9 +505,11 @@ def build_judge_groups(
         prior = []
         for event in events:
             natural_state = select_local_state(event, prior, state_limit)
+            full_natural_state = [public_memory_item(item) for item in prior]
             groups.append(make_group(
                 event, natural_state, len(prior), "natural",
                 {"effective_variant": "natural"},
+                full_state=full_natural_state,
             ))
             if include_counterfactuals:
                 requested = choose_counterfactual_type(event["memory_id"])
@@ -432,13 +517,18 @@ def build_judge_groups(
                     requested, event, natural_state, prior
                 )
                 effective = str(metadata["effective_variant"])
-                if effective == "natural" and state == natural_state:
-                    # Do not duplicate the natural group when an early state
-                    # has no prior item that can support the requested edit.
-                    prior.append(event)
-                    continue
+                full_counter_state = [dict(item) for item in full_natural_state]
+                removed_id = metadata.get("removed_memory_id")
+                if removed_id:
+                    full_counter_state = [
+                        item for item in full_counter_state
+                        if item["memory_id"] != removed_id
+                    ]
+                if metadata.get("structural_insert"):
+                    full_counter_state.append(dict(metadata["inserted_item"]))
                 counterfactual = make_group(
-                    event, state, len(prior), effective, metadata,
+                    event, state, len(full_counter_state), effective, metadata,
+                    full_state=full_counter_state,
                 )
                 # Keep identity tied to the requested counterfactual slot.  An
                 # empty early state may fall back to an effective natural or
@@ -457,10 +547,18 @@ def build_judge_groups(
 
 def public_judge_payload(group: Mapping) -> dict:
     """Remove perturbation labels and other construction-only metadata."""
+    proposal = {
+        key: value for key, value in group["proposal"].items()
+        if key != "memory_id"
+    }
+    memory_state = [
+        {key: value for key, value in item.items() if key != "memory_id"}
+        for item in group["memory_state"]
+    ]
     return {
         "source": group["source"],
-        "proposal": group["proposal"],
-        "memory_state": group["memory_state"],
+        "proposal": proposal,
+        "memory_state": memory_state,
         "state_summary": group["state_summary"],
     }
 
@@ -473,6 +571,12 @@ def judge_prompt(group: Mapping) -> str:
 The proposal was produced from SOURCE but has not yet been committed. Never use
 future conversations. The supplied MEMORY_STATE is the candidate-relevant view
 of the set immediately before this proposal.
+
+Each proposed Cue includes exact pre-commit graph features. In particular,
+cue_exact_exists and cue_tag_exact_exists are exact graph lookups, while counts
+describe the existing Cue neighborhood. Use these fields when judging whether
+adding another Cue relation has genuine marginal value. Do not treat a familiar
+or person-name Cue as useful merely because it is semantically salient.
 
 Evaluate in this exact order:
 1. For every proposed Cue, decide the utility of adding the Cue ->
@@ -638,11 +742,21 @@ def expand_judged_groups(
     for group in judged_groups:
         judgment = validate_judgment(group, group.get("judgment"))
         cues = group["proposal"].get("cues") or []
+        cue_graph = group["proposal"].get("cue_graph_features") or []
+        if len(cue_graph) != len(cues):
+            raise ValueError(f"{group['group_id']} cue graph features are misaligned")
         accepted_cues = [
             cues[item["cue_index"]]
             for item in judgment["cue_decisions"]
             if item["delta_utility"] > 0
         ]
+        accepted_indices = [
+            item["cue_index"]
+            for item in judgment["cue_decisions"]
+            if item["delta_utility"] > 0
+        ]
+        base_memory_id = group["proposal"]["memory_id"]
+        pair_role = "natural" if group["state_variant"] == "natural" else "counterfactual"
         common = {
             "schema_version": SCHEMA_VERSION,
             "group_id": group["group_id"],
@@ -655,12 +769,15 @@ def expand_judged_groups(
             "memory_state": group["memory_state"],
             "state_summary": group["state_summary"],
             "judge_model": group.get("judge_model"),
+            "pair_role": pair_role,
+            "counterfactual_type": group["state_variant"],
         }
         for item in judgment["cue_decisions"]:
             index = item["cue_index"]
             rows.append({
                 **common,
                 "case_id": f"{group['group_id']}:WRITE_CUE:{index}",
+                "pair_id": f"{base_memory_id}:WRITE_CUE:{index}",
                 "operation": "WRITE_CUE",
                 "candidate": {
                     "cue": cues[index],
@@ -670,6 +787,7 @@ def expand_judged_groups(
                     "conversation_time": group["proposal"].get(
                         "conversation_time"
                     ),
+                    "graph_features": cue_graph[index],
                 },
                 "factor_scores": item["scores"],
                 "factor_vector": [item["scores"][name] for name in FACTOR_NAMES],
@@ -681,6 +799,7 @@ def expand_judged_groups(
         rows.append({
             **common,
             "case_id": f"{group['group_id']}:WRITE_TAG_CONTENT",
+            "pair_id": f"{base_memory_id}:WRITE_TAG_CONTENT",
             "operation": "WRITE_TAG_CONTENT",
             "candidate": {
                 "accepted_cues": accepted_cues,
@@ -688,6 +807,9 @@ def expand_judged_groups(
                 "content": group["proposal"]["content"],
                 "origin": group["proposal"]["origin"],
                 "conversation_time": group["proposal"].get("conversation_time"),
+                "accepted_cue_graph_features": [
+                    cue_graph[index] for index in accepted_indices
+                ],
             },
             "factor_scores": item["scores"],
             "factor_vector": [item["scores"][name] for name in FACTOR_NAMES],

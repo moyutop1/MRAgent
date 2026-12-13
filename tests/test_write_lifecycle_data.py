@@ -111,6 +111,28 @@ class WriteLifecycleDataTests(unittest.TestCase):
         payload = public_judge_payload(groups[-1])
         self.assertNotIn("perturbation", payload)
         self.assertNotIn("state_variant", payload)
+        self.assertNotIn("memory_id", payload["proposal"])
+        self.assertTrue(all(
+            "memory_id" not in item for item in payload["memory_state"]
+        ))
+
+    def test_exact_cue_and_cue_tag_graph_features_use_precommit_state(self):
+        events = load_sample_events(self.dataset, self.baseline, "conv-1")
+        natural = [
+            group for group in build_judge_groups(
+                {"conv-1": events}, state_limit=2, include_counterfactuals=False
+            )
+            if group["state_variant"] == "natural"
+        ]
+        first = natural[0]["proposal"]["cue_graph_features"]
+        self.assertFalse(any(item["cue_exact_exists"] for item in first))
+        second = natural[1]["proposal"]["cue_graph_features"]
+        cue_b = next(item for item in second if item["cue"] == "B")
+        self.assertFalse(cue_b["cue_exact_exists"])
+        third = natural[2]["proposal"]["cue_graph_features"]
+        cue_a = next(item for item in third if item["cue"] == "A")
+        self.assertTrue(cue_a["cue_exact_exists"])
+        self.assertFalse(cue_a["cue_tag_exact_exists"])
 
     def test_judgment_expands_cues_then_atomic_tag_content(self):
         events = load_sample_events(self.dataset, self.baseline, "conv-1")

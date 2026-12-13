@@ -16,10 +16,22 @@ import torch
 from utility.write_lifecycle_data import FACTOR_NAMES, SCHEMA_VERSION
 
 
-ENCODING_SCHEMA_VERSION = "write-lifecycle-indexed-embeddings-v1"
+ENCODING_SCHEMA_VERSION = "write-lifecycle-indexed-embeddings-v2"
 OPERATION_IDS = {"WRITE_CUE": 0, "WRITE_TAG_CONTENT": 1}
 OPERATION_NAMES = {value: key for key, value in OPERATION_IDS.items()}
 DATE_RE = re.compile(r"(\d{4})[-/](\d{2})[-/](\d{2})")
+STRUCTURAL_FEATURE_NAMES = (
+    "cue_exact_exists",
+    "cue_degree_scaled",
+    "cue_tag_count_scaled",
+    "cue_content_count_scaled",
+    "cue_tag_exact_exists",
+    "cue_tag_edge_count_scaled",
+    "cue_tag_content_max_similarity",
+    "full_memory_count_scaled",
+    "visible_memory_count_scaled",
+    "accepted_cue_count_scaled",
+)
 
 
 def read_jsonl(path: Path | str) -> list[dict]:
@@ -88,6 +100,50 @@ def temporal_features(event_time: object, reference_time: object) -> list[float]
     return [*absolute, *relative]
 
 
+def scaled_count(value: object) -> float:
+    return min(1.0, math.log1p(max(0.0, float(value or 0))) / 8.0)
+
+
+def aggregate_graph_features(values: Sequence[Mapping]) -> dict:
+    if not values:
+        return {}
+    count_fields = (
+        "cue_degree", "cue_tag_count", "cue_content_count", "cue_tag_edge_count"
+    )
+    result = {
+        "cue_exact_exists": any(value.get("cue_exact_exists") for value in values),
+        "cue_tag_exact_exists": any(
+            value.get("cue_tag_exact_exists") for value in values
+        ),
+        "cue_tag_content_max_similarity": max(
+            float(value.get("cue_tag_content_max_similarity") or 0.0)
+            for value in values
+        ),
+    }
+    for field in count_fields:
+        result[field] = sum(float(value.get(field) or 0.0) for value in values) / len(values)
+    return result
+
+
+def structural_vector(
+    graph: Mapping,
+    state_summary: Mapping,
+    accepted_cue_count: int,
+) -> list[float]:
+    return [
+        float(bool(graph.get("cue_exact_exists"))),
+        scaled_count(graph.get("cue_degree")),
+        scaled_count(graph.get("cue_tag_count")),
+        scaled_count(graph.get("cue_content_count")),
+        float(bool(graph.get("cue_tag_exact_exists"))),
+        scaled_count(graph.get("cue_tag_edge_count")),
+        float(graph.get("cue_tag_content_max_similarity") or 0.0),
+        scaled_count(state_summary.get("full_memory_count")),
+        scaled_count(state_summary.get("visible_relevant_count")),
+        scaled_count(accepted_cue_count),
+    ]
+
+
 def structured_text_record(row: Mapping) -> dict:
     operation_name = row.get("operation")
     if operation_name not in OPERATION_IDS:
@@ -105,6 +161,8 @@ def structured_text_record(row: Mapping) -> dict:
             clean_text(candidate.get("tag")),
             clean_text(candidate.get("content")),
         ]
+        graph_features = candidate.get("graph_features") or {}
+        accepted_cue_count = 1
     else:
         query_texts = [
             clean_text(candidate.get("tag")),
@@ -113,6 +171,10 @@ def structured_text_record(row: Mapping) -> dict:
         support_texts = [
             clean_text(value) for value in candidate.get("accepted_cues") or []
         ]
+        graph_features = aggregate_graph_features(
+            candidate.get("accepted_cue_graph_features") or []
+        )
+        accepted_cue_count = len(support_texts)
     query_texts = [text for text in query_texts if text]
     support_texts = [text for text in support_texts if text]
     if not query_texts:
@@ -123,6 +185,22 @@ def structured_text_record(row: Mapping) -> dict:
     if any(not text for text in state_texts):
         raise ValueError(f"{row.get('case_id')} has an empty memory item")
     context_texts = source_texts(row.get("source") or {})
+    neighbor_candidates = []
+    if operation_name == "WRITE_CUE":
+        by_cue = {}
+        candidate_tag = clean_text(candidate.get("tag")).casefold()
+        for item in state_items:
+            tag_match = clean_text(item.get("tag")).casefold() == candidate_tag
+            for cue in item.get("cues") or []:
+                text = clean_text(cue)
+                if not text:
+                    continue
+                stats = by_cue.setdefault(text.casefold(), {
+                    "text": text, "occurrence_count": 0, "tag_match_count": 0,
+                })
+                stats["occurrence_count"] += 1
+                stats["tag_match_count"] += int(tag_match)
+        neighbor_candidates = list(by_cue.values())
     factor_scores = row.get("factor_scores") or {}
     if set(factor_scores) != set(FACTOR_NAMES):
         raise ValueError(f"{row.get('case_id')} has invalid factor scores")
@@ -148,15 +226,21 @@ def structured_text_record(row: Mapping) -> dict:
         "operation": OPERATION_IDS[operation_name],
         "operation_name": operation_name,
         "state_variant": row.get("state_variant", "natural"),
+        "pair_id": row.get("pair_id", row["case_id"]),
+        "pair_role": row.get("pair_role", "unpaired"),
         "split": row.get("split", "train"),
         "query_texts": query_texts,
         "support_texts": support_texts,
         "state_texts": state_texts,
         "context_texts": context_texts,
+        "neighbor_candidates": neighbor_candidates,
         "query_times": [current_features] * len(query_texts),
         "support_times": [current_features] * len(support_texts),
         "state_times": state_times,
         "context_times": [current_features] * len(context_texts),
+        "structural_features": structural_vector(
+            graph_features, row.get("state_summary") or {}, accepted_cue_count
+        ),
         "factor_targets": factors,
         "delta_target": delta,
         "label": label,
@@ -201,10 +285,20 @@ def collect_unique_texts(records: Sequence[Mapping]) -> list[str]:
                 if text not in seen:
                     seen.add(text)
                     result.append(text)
+        for neighbor in record["neighbor_candidates"]:
+            text = neighbor["text"]
+            if text not in seen:
+                seen.add(text)
+                result.append(text)
     return result
 
 
-def index_records(records: Sequence[Mapping], text_to_index: Mapping[str, int]) -> list[dict]:
+def index_records(
+    records: Sequence[Mapping],
+    text_to_index: Mapping[str, int],
+    embeddings: np.ndarray,
+    neighbor_k: int,
+) -> list[dict]:
     indexed = []
     for record in records:
         item = {
@@ -213,6 +307,7 @@ def index_records(records: Sequence[Mapping], text_to_index: Mapping[str, int]) 
                 "case_id", "group_id", "sample_id", "operation",
                 "operation_name", "state_variant", "split", "factor_targets",
                 "delta_target", "label", "raw_sample_weight", "sample_weight",
+                "pair_id", "pair_role", "structural_features",
             )
         }
         for prefix in ("query", "support", "state", "context"):
@@ -220,6 +315,31 @@ def index_records(records: Sequence[Mapping], text_to_index: Mapping[str, int]) 
                 text_to_index[text] for text in record[f"{prefix}_texts"]
             ]
             item[f"{prefix}_times"] = record[f"{prefix}_times"]
+        if record["operation_name"] == "WRITE_CUE":
+            query_index = item["query_indices"][0]
+            query_vector = embeddings[query_index]
+            ranked = []
+            for neighbor in record["neighbor_candidates"]:
+                neighbor_index = text_to_index[neighbor["text"]]
+                similarity = float(query_vector @ embeddings[neighbor_index])
+                ranked.append((similarity, neighbor_index, neighbor))
+            ranked.sort(key=lambda value: (value[0], value[2]["text"]), reverse=True)
+            ranked = ranked[:neighbor_k]
+            item["neighbor_indices"] = [value[1] for value in ranked]
+            item["neighbor_features"] = [
+                [
+                    value[0],
+                    float(value[2]["text"].casefold() == record["query_texts"][0].casefold()),
+                    scaled_count(value[2]["occurrence_count"]),
+                    scaled_count(value[2]["tag_match_count"]),
+                    float(value[2]["tag_match_count"] > 0),
+                    1.0,
+                ]
+                for value in ranked
+            ]
+        else:
+            item["neighbor_indices"] = []
+            item["neighbor_features"] = []
         indexed.append(item)
     return indexed
 
@@ -247,6 +367,7 @@ def build_bundle(
     weight_mode: str = "sqrt",
     weight_cap: float = 5.0,
     storage_dtype: torch.dtype = torch.float16,
+    neighbor_k: int = 8,
 ) -> dict:
     records = [structured_text_record(row) for row in finalized_rows]
     weight_config = transform_sample_weights(records, weight_mode, weight_cap)
@@ -255,7 +376,7 @@ def build_bundle(
         raise ValueError("embedding text order does not match structured records")
     matrix = validate_embedding_matrix(texts, embeddings)
     text_to_index = {text: index for index, text in enumerate(texts)}
-    indexed = index_records(records, text_to_index)
+    indexed = index_records(records, text_to_index, matrix, neighbor_k)
     return {
         "schema_version": ENCODING_SCHEMA_VERSION,
         "source_schema_version": SCHEMA_VERSION,
@@ -265,6 +386,9 @@ def build_bundle(
         "embedding_model": embedding_model,
         "embedding_dim": int(matrix.shape[1]),
         "temporal_dim": 6,
+        "structural_feature_names": list(STRUCTURAL_FEATURE_NAMES),
+        "structural_dim": len(STRUCTURAL_FEATURE_NAMES),
+        "neighbor_k": neighbor_k,
         "input_dim": int(matrix.shape[1] + 6),
         "embedding_texts": list(texts),
         "embeddings": torch.as_tensor(matrix, dtype=storage_dtype),

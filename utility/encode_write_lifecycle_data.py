@@ -127,9 +127,10 @@ def main() -> int:
     parser.add_argument("--weight-mode", choices=("none", "sqrt", "raw"), default="sqrt")
     parser.add_argument("--weight-cap", type=float, default=5.0)
     parser.add_argument("--storage-dtype", choices=("float16", "float32"), default="float16")
+    parser.add_argument("--neighbor-k", type=int, default=8)
     args = parser.parse_args()
-    if args.batch_size < 1 or args.cache_every < 1:
-        raise ValueError("batch-size and cache-every must be positive")
+    if args.batch_size < 1 or args.cache_every < 1 or args.neighbor_k < 1:
+        raise ValueError("batch-size, cache-every, and neighbor-k must be positive")
 
     try:
         from dotenv import load_dotenv
@@ -168,6 +169,7 @@ def main() -> int:
         weight_mode=args.weight_mode,
         weight_cap=args.weight_cap,
         storage_dtype=torch.float16 if args.storage_dtype == "float16" else torch.float32,
+        neighbor_k=args.neighbor_k,
     )
     atomic_torch_save(bundle, output)
     print(f"saved: {output}")

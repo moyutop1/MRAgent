@@ -10,6 +10,7 @@ try:
     from utility.write_lifecycle_model import LifecycleUtilityModel
     from utility.write_lifecycle_training import (
         IndexedLifecycleDataset,
+        PairBatchSampler,
         collate_lifecycle,
         forward_batch,
         lifecycle_loss,
@@ -90,6 +91,7 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         model = LifecycleUtilityModel(
             bundle["input_dim"], factor_count=7,
             hidden_dim=24, num_heads=4, dropout=0.0,
+            structural_dim=bundle["structural_dim"],
         )
         outputs = forward_batch(model, batch)
         self.assertEqual(outputs["factor_scores"].shape, (2, 7))
@@ -101,7 +103,9 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         loss, components = lifecycle_loss(outputs, batch, 1.0, 1.0, 0.5)
         loss.backward()
         self.assertTrue(torch.isfinite(loss))
-        self.assertEqual(set(components), {"classification", "delta", "factors"})
+        self.assertEqual(
+            set(components), {"sign", "delta", "factors", "pair", "pairs"}
+        )
         self.assertTrue(any(parameter.grad is not None for parameter in model.parameters()))
         self.assertFalse(any("operation_embedding" in name for name, _ in model.named_parameters()))
 
@@ -110,6 +114,20 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         weights = [record["sample_weight"] for record in bundle["records"]]
         self.assertAlmostEqual(sum(weights) / len(weights), 1.0, places=6)
         self.assertLess(max(weights), 2.0)
+
+    def test_pair_sampler_keeps_natural_and_counterfactual_together(self):
+        records = [
+            {"case_id": "a-natural", "pair_id": "a"},
+            {"case_id": "b-natural", "pair_id": "b"},
+            {"case_id": "a-counter", "pair_id": "a"},
+            {"case_id": "b-counter", "pair_id": "b"},
+        ]
+        batches = list(PairBatchSampler(records, batch_size=2, seed=7))
+        self.assertEqual(len(batches), 2)
+        for batch in batches:
+            self.assertEqual({records[index]["pair_id"] for index in batch}, {
+                records[batch[0]]["pair_id"]
+            })
 
 
 if __name__ == "__main__":

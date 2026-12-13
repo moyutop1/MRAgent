@@ -59,6 +59,7 @@ class LifecycleUtilityModel(nn.Module):
         hidden_dim: int = 384,
         num_heads: int = 6,
         dropout: float = 0.1,
+        structural_dim: int = 0,
     ):
         super().__init__()
         if hidden_dim % num_heads:
@@ -68,6 +69,7 @@ class LifecycleUtilityModel(nn.Module):
         self.hidden_dim = hidden_dim
         self.num_heads = num_heads
         self.dropout = dropout
+        self.structural_dim = structural_dim
         self.input_projection = nn.Linear(input_dim, hidden_dim)
         self.empty_support = nn.Parameter(torch.zeros(1, 1, hidden_dim))
         self.empty_state = nn.Parameter(torch.zeros(1, 1, hidden_dim))
@@ -81,6 +83,14 @@ class LifecycleUtilityModel(nn.Module):
         self.query_to_support = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
         self.query_to_state = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
         self.query_to_context = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
+        if structural_dim:
+            self.neighbor_block = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
+            self.query_to_neighbor = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
+            self.structural_projection = nn.Sequential(
+                nn.Linear(structural_dim, hidden_dim),
+                nn.GELU(),
+                nn.LayerNorm(hidden_dim),
+            )
         self.shared_head = nn.Sequential(
             nn.LayerNorm(hidden_dim),
             nn.Linear(hidden_dim, hidden_dim),
@@ -129,27 +139,45 @@ class LifecycleUtilityModel(nn.Module):
         state_mask: torch.Tensor,
         context: torch.Tensor,
         context_mask: torch.Tensor,
+        neighbor: torch.Tensor,
+        neighbor_mask: torch.Tensor,
+        structural_features: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         query = self._project(query)
         support = self._project(support)
         state = self._project(state)
         context = self._project(context)
+        if self.structural_dim:
+            neighbor = self._project(neighbor)
         support, support_mask = self._install_empty_token(
             support, support_mask, self.empty_support
         )
         state, state_mask = self._install_empty_token(
             state, state_mask, self.empty_state
         )
+        if self.structural_dim:
+            neighbor, neighbor_mask = self._install_empty_token(
+                neighbor, neighbor_mask, self.empty_support
+            )
 
         query = self.query_block(query, key_padding_mask=query_mask)
         support = self.support_block(support, key_padding_mask=support_mask)
         for block in self.state_blocks:
             state = block(state, key_padding_mask=state_mask)
         context = self.context_block(context, key_padding_mask=context_mask)
+        if self.structural_dim:
+            neighbor = self.neighbor_block(
+                neighbor, key_padding_mask=neighbor_mask
+            )
         query = self.query_to_support(query, support, support_mask)
         query = self.query_to_state(query, state, state_mask)
         query = self.query_to_context(query, context, context_mask)
-        latent = self.shared_head(self._pool(query, query_mask))
+        if self.structural_dim:
+            query = self.query_to_neighbor(query, neighbor, neighbor_mask)
+        pooled = self._pool(query, query_mask)
+        if self.structural_dim:
+            pooled = pooled + self.structural_projection(structural_features)
+        latent = self.shared_head(pooled)
         factor_scores = torch.sigmoid(self.factor_head(latent))
         utility_logit = self.utility_head(latent).squeeze(-1)
         delta_utility = torch.tanh(utility_logit)
@@ -165,6 +193,9 @@ class LifecycleUtilityModel(nn.Module):
         state_mask: torch.Tensor,
         context: torch.Tensor,
         context_mask: torch.Tensor,
+        neighbor: torch.Tensor,
+        neighbor_mask: torch.Tensor,
+        structural_features: torch.Tensor,
         operation: torch.Tensor,
     ) -> dict[str, torch.Tensor]:
         if operation.ndim != 1 or operation.shape[0] != query.shape[0]:
@@ -191,6 +222,9 @@ class LifecycleUtilityModel(nn.Module):
                 self._select(state_mask, indices),
                 self._select(context, indices),
                 self._select(context_mask, indices),
+                self._select(neighbor, indices),
+                self._select(neighbor_mask, indices),
+                self._select(structural_features, indices),
             )
             route_indices.append(indices)
             route_factors.append(route_outputs[0])
@@ -214,4 +248,5 @@ class LifecycleUtilityModel(nn.Module):
             "hidden_dim": self.hidden_dim,
             "num_heads": self.num_heads,
             "dropout": self.dropout,
+            "structural_dim": self.structural_dim,
         }

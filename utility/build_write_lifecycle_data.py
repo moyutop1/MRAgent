@@ -265,7 +265,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     prepare.add_argument("--samples", nargs="+", default=["conv-26", "conv-41"])
     prepare.add_argument(
-        "--output", default="data/utility/write_lifecycle/locomo_26_41_groups.jsonl"
+        "--output", default="data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz"
     )
     prepare.add_argument("--state-limit", type=int, default=20)
     prepare.add_argument("--natural-only", action="store_true")

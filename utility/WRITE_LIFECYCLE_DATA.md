@@ -207,3 +207,72 @@ The exporter checks embedding model, input dimension, operation ids, and factor
 order before loading the checkpoint. Each output row includes operation, state
 variant, target/predicted factors, target/predicted signed utility, correctness,
 and signed utility error. A compact metrics JSON is written beside it.
+
+## 7. Cross-conversation checkpoint evaluation
+
+`conv-42` was not used to train the current WRITE checkpoints, so it can measure
+cross-conversation transfer. Because it has already informed earlier MRAgent
+development, treat it as a development conversation rather than the untouched
+final paper test set.
+
+Prepare and judge it with exactly the same lifecycle definition and Judge used
+for `conv-26` and `conv-41`:
+
+```bash
+python -m utility.build_write_lifecycle_data prepare \
+  --dataset data/dataset_locomo.json \
+  --baseline-dir data/locomo/MRAgent_baseline \
+  --samples conv-42 \
+  --output data/utility/write_lifecycle/locomo_42_groups_v2.jsonl.gz
+
+python -m utility.build_write_lifecycle_data judge \
+  --input data/utility/write_lifecycle/locomo_42_groups_v2.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_42_judged_v2_deepseek.jsonl \
+  --provider deepseek \
+  --model deepseek-chat \
+  --workers 2 \
+  --continue-on-error
+```
+
+Finalize a pure test bundle. This mode assigns unit weights and cannot silently
+mix the held-out records into training:
+
+```bash
+python -m utility.build_write_lifecycle_data finalize \
+  --input data/utility/write_lifecycle/locomo_42_judged_v2_deepseek.jsonl \
+  --prepared-input data/utility/write_lifecycle/locomo_42_groups_v2.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_42_eval_v2.jsonl \
+  --evaluation-only
+
+export EMBEDDING_PROVIDER=openrouter
+export OPENROUTER_EMBEDDING_MODEL=openai/text-embedding-3-large
+
+python -m utility.encode_write_lifecycle_data \
+  --input data/utility/write_lifecycle/locomo_42_eval_v2.jsonl \
+  --output data/utility/write_lifecycle/locomo_42_eval_v2.pt \
+  --batch-size 64 \
+  --weight-mode none \
+  --neighbor-k 8
+```
+
+Evaluate the primary, best-delta, and last checkpoints together:
+
+```bash
+python -m utility.evaluate_write_lifecycle_checkpoints \
+  --data data/utility/write_lifecycle/locomo_42_eval_v2.pt \
+  --checkpoints \
+    result/utility/write_lifecycle_26_41_train_all_v2_pairdir_cosine.pt \
+    result/utility/write_lifecycle_26_41_train_all_v2_pairdir_cosine.best_delta.pt \
+    result/utility/write_lifecycle_26_41_train_all_v2_pairdir_cosine.last.pt \
+  --training-samples conv-26 conv-41 \
+  --expected-test-samples conv-42 \
+  --output-dir result/utility/write_lifecycle_cross_conversation/conv-42 \
+  --batch-size 64 \
+  --device cuda
+```
+
+The evaluator refuses non-test bundles and declared train/test conversation
+overlap. It reports per-operation, per-state, per-sample, pair-response, delta
+and factor errors, critical-positive recall, and magnitude-weighted decision
+regret. Ranking checkpoints on `conv-42` turns it into a development set; use
+separate untouched conversations for the final generalization claim.

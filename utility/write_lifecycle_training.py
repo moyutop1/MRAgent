@@ -279,6 +279,27 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
     metrics["delta_bias"] = sum(
         row["delta_prediction"] - row["delta_target"] for row in rows
     ) / len(rows)
+    total_target_magnitude = sum(abs(row["delta_target"]) for row in rows)
+    total_decision_regret = sum(
+        abs(row["delta_target"])
+        for row in rows
+        if row["prediction"] != row["label"]
+    )
+    metrics["decision_regret"] = total_decision_regret / len(rows)
+    metrics["normalized_decision_regret"] = (
+        total_decision_regret / total_target_magnitude
+        if total_target_magnitude else 0.0
+    )
+    metrics["critical_positive_recall"] = {}
+    for threshold in (0.10, 0.30, 0.50):
+        critical = [row for row in rows if row["delta_target"] >= threshold]
+        metrics["critical_positive_recall"][f"delta_gte_{threshold:.2f}"] = {
+            "count": len(critical),
+            "recall": (
+                sum(row["prediction"] == 1 for row in critical) / len(critical)
+                if critical else 0.0
+            ),
+        }
     metrics["factor_mae"] = sum(
         abs(prediction - target)
         for row in rows
@@ -317,6 +338,26 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
             for row in selected
         ) / len(selected)
         metrics["by_state_variant"][state_variant] = state_metrics
+    metrics["by_sample"] = {}
+    for sample_id in sorted({row.get("sample_id", "unknown") for row in rows}):
+        selected = [
+            row for row in rows if row.get("sample_id", "unknown") == sample_id
+        ]
+        sample_metrics = classification_metrics(
+            [row["label"] for row in selected],
+            [row["prediction"] for row in selected],
+        )
+        sample_metrics["count"] = len(selected)
+        sample_metrics["delta_mae"] = sum(
+            abs(row["delta_prediction"] - row["delta_target"])
+            for row in selected
+        ) / len(selected)
+        sample_metrics["decision_regret"] = sum(
+            abs(row["delta_target"])
+            for row in selected
+            if row["prediction"] != row["label"]
+        ) / len(selected)
+        metrics["by_sample"][sample_id] = sample_metrics
 
     pairs = {}
     for row in rows:

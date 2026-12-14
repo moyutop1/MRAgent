@@ -207,6 +207,26 @@ class WriteLifecycleDataTests(unittest.TestCase):
         self.assertTrue(rows)
         self.assertEqual({row["split"] for row in rows}, {"train"})
 
+    def test_evaluation_only_marks_every_row_as_test(self):
+        events = load_sample_events(self.dataset, self.baseline, "conv-1")
+        group = build_judge_groups(
+            {"conv-1": events}, state_limit=2, include_counterfactuals=False
+        )[0]
+        group["judgment"] = {
+            "cue_decisions": [
+                {"cue_index": index, **score(0.2)}
+                for index in range(len(group["proposal"]["cues"]))
+            ],
+            "tag_content_decision": score(0.3),
+        }
+        rows = expand_judged_groups([group], evaluation_only=True)
+        self.assertTrue(rows)
+        self.assertEqual({row["split"] for row in rows}, {"test"})
+
+    def test_split_modes_are_mutually_exclusive(self):
+        with self.assertRaisesRegex(ValueError, "select exactly one"):
+            expand_judged_groups([], all_train=True, evaluation_only=True)
+
 
 if __name__ == "__main__":
     unittest.main()

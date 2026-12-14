@@ -257,6 +257,9 @@ def main() -> int:
             "operation_ids": bundle["operation_ids"],
             "embedding_provider": bundle["embedding_provider"],
             "embedding_model": bundle["embedding_model"],
+            "training_sample_ids": sorted({
+                record["sample_id"] for record in bundle["records"]
+            }),
             "weight_config": bundle["weight_config"],
             "loss_weights": {
                 "sign": args.sign_weight,

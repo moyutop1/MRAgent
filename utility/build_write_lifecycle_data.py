@@ -237,8 +237,14 @@ def command_finalize(args: argparse.Namespace) -> int:
         test_sample=args.test_sample,
         validation_fraction=args.validation_fraction,
         all_train=args.all_train,
+        evaluation_only=args.evaluation_only,
     )
-    weights = attach_train_weights(rows)
+    if args.evaluation_only:
+        for row in rows:
+            row["sample_weight"] = 1.0
+        weights = {}
+    else:
+        weights = attach_train_weights(rows)
     write_jsonl(args.output, rows)
     print(f"saved records: {args.output}")
     print(f"groups={len(groups)} records={len(rows)}")
@@ -299,10 +305,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     finalize.add_argument("--output", required=True)
     split = finalize.add_mutually_exclusive_group(required=True)
-    split.add_argument("--test-sample", choices=("conv-26", "conv-41"))
+    split.add_argument("--test-sample")
     split.add_argument(
         "--all-train", action="store_true",
         help="Mix every sample into train; create no validation or test rows.",
+    )
+    split.add_argument(
+        "--evaluation-only", action="store_true",
+        help=(
+            "Mark every row as test with unit sample weight; use for a "
+            "separate held-out conversation bundle."
+        ),
     )
     finalize.add_argument("--validation-fraction", type=float, default=0.2)
     finalize.set_defaults(handler=command_finalize)

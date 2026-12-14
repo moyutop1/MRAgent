@@ -733,11 +733,13 @@ def expand_judged_groups(
     test_sample: str | None = None,
     validation_fraction: float = 0.2,
     all_train: bool = False,
+    evaluation_only: bool = False,
 ) -> list[dict]:
-    if all_train and test_sample is not None:
-        raise ValueError("all_train and test_sample are mutually exclusive")
-    if not all_train and test_sample is None:
-        raise ValueError("test_sample is required unless all_train is enabled")
+    selected_modes = sum((all_train, evaluation_only, test_sample is not None))
+    if selected_modes != 1:
+        raise ValueError(
+            "select exactly one of all_train, evaluation_only, or test_sample"
+        )
     rows = []
     for group in judged_groups:
         judgment = validate_judgment(group, group.get("judgment"))
@@ -823,6 +825,9 @@ def expand_judged_groups(
     if all_train:
         for row in rows:
             row["split"] = "train"
+    elif evaluation_only:
+        for row in rows:
+            row["split"] = "test"
     else:
         assign_splits(rows, str(test_sample), validation_fraction)
     return rows

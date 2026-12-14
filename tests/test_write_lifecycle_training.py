@@ -6,6 +6,9 @@ try:
     import torch
 
     from utility.write_lifecycle_data import FACTOR_NAMES, SCHEMA_VERSION
+    from utility.evaluate_write_lifecycle_checkpoints import (
+        validate_evaluation_scope,
+    )
     from utility.write_lifecycle_encoding import build_bundle
     from utility.write_lifecycle_model import LifecycleUtilityModel
     from utility.write_lifecycle_training import (
@@ -14,6 +17,7 @@ try:
         collate_lifecycle,
         forward_batch,
         lifecycle_loss,
+        summarize_predictions,
     )
     HAS_TORCH = True
 except ModuleNotFoundError:
@@ -201,6 +205,46 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             pair_weight=1.0, pair_direction_weight=1.0, pair_margin=0.05,
         )
         self.assertGreater(components["pair_direction"], 0.0)
+
+    def test_summary_reports_regret_critical_recall_and_sample_metrics(self):
+        base = {
+            "operation": 0,
+            "factor_predictions": [0.5] * 7,
+            "factor_targets": [0.5] * 7,
+            "state_variant": "natural",
+            "sample_id": "conv-held-out",
+        }
+        rows = [
+            {
+                **base, "label": 1, "prediction": 0,
+                "delta_prediction": -0.1, "delta_target": 0.6,
+                "pair_id": "p", "pair_role": "natural",
+            },
+            {
+                **base, "label": 0, "prediction": 0,
+                "delta_prediction": -0.2, "delta_target": -0.2,
+                "pair_id": "p", "pair_role": "counterfactual",
+            },
+        ]
+        metrics = summarize_predictions(rows, FACTOR_NAMES)
+        self.assertAlmostEqual(metrics["decision_regret"], 0.3)
+        self.assertAlmostEqual(metrics["normalized_decision_regret"], 0.75)
+        self.assertEqual(
+            metrics["critical_positive_recall"]["delta_gte_0.50"]["recall"],
+            0.0,
+        )
+        self.assertIn("conv-held-out", metrics["by_sample"])
+
+    def test_cross_conversation_scope_rejects_leakage(self):
+        bundle = {
+            "records": [{"sample_id": "conv-42", "split": "test"}],
+        }
+        self.assertEqual(
+            validate_evaluation_scope(bundle, {"conv-26", "conv-41"}, {"conv-42"}),
+            {"conv-42"},
+        )
+        with self.assertRaisesRegex(ValueError, "leakage"):
+            validate_evaluation_scope(bundle, {"conv-42"}, {"conv-42"})
 
 
 if __name__ == "__main__":

@@ -1,0 +1,355 @@
+# MRAgent full-lifecycle memory utility project context
+
+Last updated: 2026-12-14
+
+This file is the project-scoped long-term context for future Codex sessions.
+It records settled research decisions, the current experiment setup, known
+results, and unfinished work. It must not contain API keys or credentials.
+
+## Core research idea
+
+The project aims to train an **operation-level, online, full-lifecycle memory
+set marginal-utility evaluator**. It is not merely a semantic relevance
+classifier.
+
+Given current memory-set state `M` and a proposed operation `o`, the shared
+model estimates signed marginal utility:
+
+```text
+delta_utility = Delta U(o | M), in [-1, 1]
+```
+
+- Positive utility means that executing the operation improves the current
+  memory set.
+- Negative utility means that executing it damages or needlessly enlarges the
+  set.
+- WRITE uses this value to commit or reject a proposed memory component.
+- RETRIEVE will use the same semantics to keep/drop the current retrieval
+  candidate and stop when another selection has no positive marginal gain.
+
+WRITE-time utility is **not** defined as improvement on unseen future
+questions. Future questions are unavailable at write time. It represents the
+quality increment of the memory set after accepting the proposal.
+
+The long-term paper claim is a single shared evaluator across writing and
+retrieval, with explicit operation-specific routing and common utility
+semantics.
+
+## Settled lifecycle and memory-structure decisions
+
+The memory representation follows the Cue--Tag--Content mechanism inspired by
+arXiv:2606.06036.
+
+- WRITE occurs after extraction/rewrite has constructed a candidate but before
+  committing it to the memory graph.
+- Existing rewritten logs can therefore be used directly; reconstructing the
+  pre-rewrite input is unnecessary for the current WRITE definition.
+- `WRITE_CUE`: judge each proposed Cue separately.
+- `WRITE_TAG_CONTENT`: judge Tag+Content as one indivisible atomic proposal,
+  conditioned on the accepted Cues.
+- Cue, Tag, and Content must not be judged as three independent atoms.
+- The operation is an explicit structured routing input. There is no operation
+  text embedding and no learned `operation_embedding` parameter.
+- Semantic embeddings are model inputs and state-query tools, not the final
+  utility rule. The learned evaluator makes the decision using the candidate
+  and memory-set state.
+- Cue decisions need explicit evidence for "does this Cue already exist?" and
+  "does the same Cue+Tag already exist?".
+- Cue input therefore includes exact graph features and embedding-based Top-K
+  similar Cue neighbors. Current default: `neighbor_k=8`.
+- `SUPERSEDE` and `MERGE` are intentionally unsupported for now. When old and
+  new information conflict, the current policy treats the new information as
+  authoritative.
+
+## Unified outputs and supervision
+
+WRITE and RETRIEVE must use the same output schema:
+
+- signed `delta_utility` in `[-1, 1]`;
+- binary action label derived from `delta_utility > 0`;
+- the same seven factor scores in `[0, 1]`, represented to two decimals in
+  label data.
+
+The seven factors are:
+
+1. `grounding`
+2. `context_alignment`
+3. `marginal_gain`
+4. `non_redundancy`
+5. `set_consistency`
+6. `structural_coherence`
+7. `cost_efficiency`
+
+Do not create different factor dimensions for Cue and Tag+Content or for WRITE
+and RETRIEVE.
+
+## Experiment environment
+
+| Setting | Current value |
+|---|---|
+| Main experiment host | AutoDL remote instance |
+| GPU use | PyTorch training on AutoDL when a GPU instance is available |
+| Local environment | Windows |
+| Local repository | `D:\paper\MRAgent\MRAgent` |
+| Git branch | `main` |
+| Default generative/Judge LLM | DeepSeek |
+| Current Judge provider/model | `deepseek` / `deepseek-chat` |
+| Embedding provider | OpenRouter |
+| Embedding model | `openai/text-embedding-3-large` |
+| Main data | LoCoMo `conv-26` and `conv-41` |
+| Training split decision | Mix both samples entirely into training; no validation/test split |
+| Framework | PyTorch custom lifecycle utility model |
+
+Unless a later instruction changes it, use DeepSeek as the default LLM for
+generation/Judge steps and OpenRouter `openai/text-embedding-3-large` for
+embedding.
+
+Do not confuse the all-train choice with a generalization evaluation. Metrics
+on these records describe fit/optimization behavior, not unbiased held-out
+performance. A paper claim about generalization requires another held-out
+conversation or independent dataset.
+
+## Infrastructure constraints and current encoding workflow
+
+- OpenRouter availability on AutoDL depends on the instance egress IP and
+  region. A cloned instance has returned HTTP 403 regional restriction even
+  when the API key was valid.
+- AutoDL no-GPU mode exposed host memory through `free -h`, but the relevant
+  cgroup had `memory.max=2147483648` (2 GiB). The former encoder was killed with
+  exit code 137 while reading the 187 MB finalized JSONL.
+- Commit `4f8fd56` changed lifecycle encoding to stream input, intern text into
+  integer indices immediately, compact records, and avoid importing
+  SentenceTransformer on the OpenRouter path.
+- If AutoDL still cannot call OpenRouter, encode locally on Windows through the
+  remote API, produce the platform-independent PyTorch `.pt`, verify SHA256,
+  and upload it to AutoDL. Training does not need another embedding API call.
+- Never commit `.env` or upload it as an experiment artifact.
+
+## Current WRITE v2 dataset
+
+Source data consists of complete rewrite+keyword logs for LoCoMo `conv-26` and
+`conv-41`.
+
+Prepared groups:
+
+```text
+data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz
+```
+
+- groups: 4,652
+- state variants: `natural`, `exact_coverage`, `covering_omission`,
+  `cue_tag_saturation`, `hard_distractor`
+- each natural state is paired with a counterfactual state so the model must
+  react to memory-set changes instead of memorizing candidate text alone
+
+DeepSeek-judged and finalized all-train records:
+
+```text
+data/utility/write_lifecycle/locomo_26_41_train_all_v2.jsonl
+```
+
+The current finalized file is approximately 187 MB. The tensor target is:
+
+```text
+data/utility/write_lifecycle/locomo_26_41_train_all_v2.pt
+```
+
+Encoding defaults:
+
+```text
+weight_mode=sqrt
+weight_cap=5
+neighbor_k=8
+embedding_provider=openrouter
+embedding_model=openai/text-embedding-3-large
+```
+
+The encoded bundle uses a shared embedding matrix plus integer text indices;
+it must not expand a separate copy of every embedding into every record.
+
+## Current model and losses
+
+The model explicitly routes fields by operation and combines:
+
+- shared semantic embeddings;
+- candidate query/support fields;
+- source context;
+- current memory-set state;
+- temporal features;
+- exact graph structural features;
+- Top-K Cue neighbor embeddings and neighbor features.
+
+Current v2 training objectives:
+
+- sign-margin classification loss;
+- signed delta regression loss;
+- seven-factor regression loss;
+- natural--counterfactual paired delta-change loss;
+- pair-aware batching to keep pair members together when possible.
+
+Recommended current training configuration:
+
+```text
+epochs=16
+batch_size=64
+hidden_dim=384
+heads=6
+sign_weight=1
+delta_weight=1
+factor_weight=0.5
+pair_weight=1
+pair_direction_weight=0.25
+pair_margin=0.05
+sign_margin=0.10
+uncertainty_band=0.10
+lr_schedule=cosine
+warmup_ratio=0.05
+min_lr_ratio=0.10
+```
+
+The current loss also gives exact-zero utility targets a one-sided boundary
+penalty only when they are incorrectly predicted above zero. It does not force
+zero utility to become negative. Paired supervision contains both delta-change
+regression and counterfactual change-direction margin loss.
+
+Training should save the primary checkpoint, `.best_delta.pt`, `.last.pt`, and
+predictions for grouped analysis.
+
+## Current WRITE v2 pair-direction run
+
+The 16-epoch all-train run reported on 2026-12-14:
+
+```text
+epoch=16
+loss=0.0247
+sign=0.0093
+delta=0.0056
+factors=0.0034
+pair=0.0093
+accuracy=0.9161
+balanced_accuracy=0.9251
+delta_mae=0.0778
+factor_mae=0.0551
+```
+
+Balanced accuracy increased through every observed epoch. Relative to the
+previous primary checkpoint, fit improved substantially, but these remain
+in-sample metrics on `conv-26` and `conv-41`; they do not establish
+cross-conversation or end-to-end LoCoMo performance. The new pair loss value is
+not numerically comparable with the older pair-regression-only loss because it
+also contains the direction term. Exact checkpoint, history, metrics, and
+prediction artifacts remain on the AutoDL experiment host unless separately
+copied into this repository.
+
+## Settled experimental progression
+
+The next experiments must proceed in the following order:
+
+1. Evaluate the current WRITE checkpoints across conversations. Use `conv-42`
+   as the current development conversation, not as the untouched final test,
+   because it has already been used during earlier MRAgent development. The
+   training conversations are `conv-26` and `conv-41`. Evaluation must use the
+   same lifecycle definition, DeepSeek Judge, OpenRouter
+   `openai/text-embedding-3-large`, `neighbor_k=8`, and a pure `test` bundle.
+2. If WRITE behavior remains acceptable across conversations, construct
+   RETRIEVE supervision with the identical signed delta, binary action rule,
+   and seven factors, then jointly train the shared evaluator with explicit
+   parameter-free operation routing.
+3. Evaluate the joint WRITE+RETRIEVE model on unseen conversations and then an
+   independent dataset. Conversations or datasets used for checkpoint selection
+   are development data and cannot become the final test set.
+4. Only after utility metrics remain stable across both levels, run the final
+   end-to-end experiments against the unchanged MRAgent baseline and strong
+   baselines under identical answer model, prompt, Judge, retrieval budget, and
+   data scope.
+
+Working stage-1 engineering gates are:
+
+- held-out balanced accuracy at least `0.85`;
+- held-out delta MAE at most `0.12`;
+- recall at least `0.95` for positive records with target delta at least `0.30`;
+- no severe per-operation or per-state collapse;
+- inspect pair direction/sign-flip behavior and magnitude-weighted decision
+  regret rather than advancing from aggregate accuracy alone.
+
+These are workflow gates, not paper claims. Review all cross-conversation
+metrics with the user before starting unified RETRIEVE work.
+
+## Historical v1 result and diagnosis
+
+One WRITE v1 training run reported:
+
+```text
+epoch=12
+loss=0.4295
+classification=0.2358
+delta=0.1762
+factors=0.0062
+accuracy=0.9327
+balanced_accuracy=0.8604
+delta_mae=0.5208
+factor_mae=0.0719
+```
+
+Detailed prediction analysis showed that high classification accuracy was not
+sufficient:
+
+- predicted signed utility was heavily saturated;
+- natural/counterfactual target changes were much larger than predicted
+  changes, so the model largely ignored memory state;
+- Cue false positives were dominated by common person names;
+- raw BCE and tanh delta regression created conflicting optimization pressure;
+- exact graph-state evidence was missing.
+
+V2 addresses these issues with exact graph features, Top-K similar Cues,
+strong paired counterfactual states, pair loss, and sign-margin supervision.
+
+## Current state versus future work
+
+Implemented/current:
+
+- WRITE-side v2 data construction and DeepSeek Judge pipeline;
+- Cue and atomic Tag+Content decisions;
+- shared factor/delta schema;
+- state-aware counterfactual groups;
+- compact embedding/index bundle;
+- lifecycle WRITE model and paired training losses.
+- one-sided zero-utility boundary loss and paired change-direction supervision;
+- warmup plus cosine learning-rate schedule;
+- strict evaluation-only lifecycle bundles and multi-checkpoint
+  cross-conversation evaluation tooling, including leakage checks, critical
+  positive recall, and decision regret.
+
+Not yet complete:
+
+- constructing RETRIEVE supervision under the same delta/factor schema;
+- mixing WRITE and RETRIEVE records in one joint training dataset;
+- validating that the shared model works across the full lifecycle;
+- executing and interpreting the first `conv-42` cross-conversation WRITE run;
+- untouched-conversation and cross-dataset generalization evaluation;
+- paper ablations against pure cosine, WRITE-only, RETRIEVE-only, no-state,
+  no-pair-loss, and no-structural-feature baselines.
+
+Do not state that the full lifecycle claim has been experimentally validated
+until retrieval-side joint training and evaluation are complete.
+
+## Result-analysis protocol
+
+When analyzing a new run, request or inspect all available artifacts:
+
+- checkpoint;
+- history JSONL;
+- metrics JSON;
+- predictions JSONL.
+
+Do not rely only on overall accuracy. Report at least:
+
+- per operation;
+- per label/class, including negative recall;
+- per state variant;
+- natural/counterfactual pair response and sign flips;
+- delta and factor calibration/error;
+- retrieval terminal/nonterminal groups once retrieval is integrated.
+
+Compare learned ranking with cosine as a diagnostic baseline, but do not replace
+the lifecycle utility evaluator with raw embedding similarity.

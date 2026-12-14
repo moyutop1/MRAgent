@@ -63,6 +63,9 @@ class IndexedLifecycleDataset(Dataset):
             "label": float(record["label"]),
             "sample_weight": float(record["sample_weight"]),
             "case_id": record["case_id"],
+            "group_id": record.get("group_id", record["case_id"]),
+            "sample_id": record.get("sample_id", "unknown"),
+            "state_variant": record.get("state_variant", "unknown"),
             "pair_id": record.get("pair_id", record["case_id"]),
             "pair_role": record.get("pair_role", "unpaired"),
         }
@@ -132,6 +135,9 @@ def collate_lifecycle(batch: Sequence[dict]) -> dict:
             item["structural_features"] for item in batch
         ]),
         "case_id": [item["case_id"] for item in batch],
+        "group_id": [item["group_id"] for item in batch],
+        "sample_id": [item["sample_id"] for item in batch],
+        "state_variant": [item["state_variant"] for item in batch],
         "pair_id": [item["pair_id"] for item in batch],
         "pair_role": [item["pair_role"] for item in batch],
     })
@@ -164,14 +170,24 @@ def lifecycle_loss(
     delta_weight: float,
     factor_weight: float,
     pair_weight: float = 1.0,
+    pair_direction_weight: float = 0.25,
+    pair_margin: float = 0.05,
     sign_margin: float = 0.10,
     uncertainty_band: float = 0.10,
 ) -> tuple[torch.Tensor, dict[str, float]]:
     signed_label = batch["label"] * 2.0 - 1.0
     confidence = (batch["delta_target"].abs() / uncertainty_band).clamp(0.0, 1.0)
-    sign = F.relu(
+    margin_sign = F.relu(
         sign_margin - signed_label * outputs["delta_utility"]
     ) * confidence
+    # A zero-utility proposal is a REJECT under the settled ``delta > 0``
+    # rule.  Its regression target should remain exactly zero, so only penalize
+    # predictions on the wrong (positive) side instead of forcing a negative
+    # artificial margin.  Previously these rows had confidence=0 and received
+    # no classification pressure at all.
+    zero_target = batch["delta_target"].abs() <= 1e-8
+    zero_boundary = F.relu(outputs["delta_utility"])
+    sign = torch.where(zero_target, zero_boundary, margin_sign)
     delta = F.smooth_l1_loss(
         outputs["delta_utility"], batch["delta_target"], reduction="none"
     )
@@ -186,7 +202,8 @@ def lifecycle_loss(
     weights = batch["sample_weight"]
     pointwise = (per_example * weights).sum() / weights.sum().clamp_min(1e-8)
 
-    pair_losses = []
+    pair_regression_losses = []
+    pair_direction_losses = []
     by_pair = {}
     for index, (pair_id, role) in enumerate(zip(batch["pair_id"], batch["pair_role"])):
         by_pair.setdefault(pair_id, {})[role] = index
@@ -201,18 +218,34 @@ def lifecycle_loss(
         target_change = (
             batch["delta_target"][counter] - batch["delta_target"][natural]
         )
-        pair_losses.append(F.smooth_l1_loss(predicted_change, target_change))
-    pair = (
-        torch.stack(pair_losses).mean()
-        if pair_losses else outputs["delta_utility"].new_zeros(())
+        pair_regression_losses.append(
+            F.smooth_l1_loss(predicted_change, target_change)
+        )
+        change_confidence = (target_change.abs() / uncertainty_band).clamp(0.0, 1.0)
+        pair_direction_losses.append(
+            F.relu(
+                pair_margin - target_change.sign() * predicted_change
+            ) * change_confidence
+        )
+    zero = outputs["delta_utility"].new_zeros(())
+    pair_regression = (
+        torch.stack(pair_regression_losses).mean()
+        if pair_regression_losses else zero
     )
+    pair_direction = (
+        torch.stack(pair_direction_losses).mean()
+        if pair_direction_losses else zero
+    )
+    pair = pair_regression + pair_direction_weight * pair_direction
     loss = pointwise + pair_weight * pair
     return loss, {
         "sign": float(sign.mean().detach()),
         "delta": float(delta.mean().detach()),
         "factors": float(factors.mean().detach()),
         "pair": float(pair.detach()),
-        "pairs": len(pair_losses),
+        "pair_regression": float(pair_regression.detach()),
+        "pair_direction": float(pair_direction.detach()),
+        "pairs": len(pair_regression_losses),
     }
 
 
@@ -229,6 +262,7 @@ def classification_metrics(labels: list[int], predictions: list[int]) -> dict:
         "balanced_accuracy": 0.5 * (recall + specificity),
         "precision": precision,
         "recall": recall,
+        "negative_recall": specificity,
         "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0,
         "positive_rate": sum(predictions) / len(predictions),
         "tp": tp, "tn": tn, "fp": fp, "fn": fn,
@@ -241,6 +275,9 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
     )
     metrics["delta_mae"] = sum(
         abs(row["delta_prediction"] - row["delta_target"]) for row in rows
+    ) / len(rows)
+    metrics["delta_bias"] = sum(
+        row["delta_prediction"] - row["delta_target"] for row in rows
     ) / len(rows)
     metrics["factor_mae"] = sum(
         abs(prediction - target)
@@ -264,6 +301,84 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
             abs(row["delta_prediction"] - row["delta_target"]) for row in selected
         ) / len(selected)
         metrics["by_operation"][OPERATION_NAMES[operation]] = operation_metrics
+    metrics["by_state_variant"] = {}
+    for state_variant in sorted({row.get("state_variant", "unknown") for row in rows}):
+        selected = [
+            row for row in rows
+            if row.get("state_variant", "unknown") == state_variant
+        ]
+        state_metrics = classification_metrics(
+            [row["label"] for row in selected],
+            [row["prediction"] for row in selected],
+        )
+        state_metrics["count"] = len(selected)
+        state_metrics["delta_mae"] = sum(
+            abs(row["delta_prediction"] - row["delta_target"])
+            for row in selected
+        ) / len(selected)
+        metrics["by_state_variant"][state_variant] = state_metrics
+
+    pairs = {}
+    for row in rows:
+        pair_id = row.get("pair_id")
+        pair_role = row.get("pair_role")
+        if pair_id is not None and pair_role in {"natural", "counterfactual"}:
+            pairs.setdefault(pair_id, {})[pair_role] = row
+    complete_pairs = [
+        pair for pair in pairs.values()
+        if "natural" in pair and "counterfactual" in pair
+    ]
+    if complete_pairs:
+        target_changes = [
+            pair["counterfactual"]["delta_target"]
+            - pair["natural"]["delta_target"]
+            for pair in complete_pairs
+        ]
+        predicted_changes = [
+            pair["counterfactual"]["delta_prediction"]
+            - pair["natural"]["delta_prediction"]
+            for pair in complete_pairs
+        ]
+        nonzero = [
+            index for index, change in enumerate(target_changes)
+            if abs(change) > 1e-8
+        ]
+        flip_pairs = [
+            pair for pair in complete_pairs
+            if pair["natural"]["label"] != pair["counterfactual"]["label"]
+        ]
+        metrics["pair_response"] = {
+            "count": len(complete_pairs),
+            "delta_change_mae": sum(
+                abs(predicted - target)
+                for predicted, target in zip(predicted_changes, target_changes)
+            ) / len(complete_pairs),
+            "direction_accuracy": (
+                sum(
+                    predicted_changes[index] * target_changes[index] > 0
+                    for index in nonzero
+                ) / len(nonzero)
+                if nonzero else 0.0
+            ),
+            "target_sign_flip_count": len(flip_pairs),
+            "predicted_sign_flip_rate_on_target_flips": (
+                sum(
+                    pair["natural"]["prediction"]
+                    != pair["counterfactual"]["prediction"]
+                    for pair in flip_pairs
+                ) / len(flip_pairs)
+                if flip_pairs else 0.0
+            ),
+            "sign_flip_pair_accuracy": (
+                sum(
+                    pair["natural"]["prediction"] == pair["natural"]["label"]
+                    and pair["counterfactual"]["prediction"]
+                    == pair["counterfactual"]["label"]
+                    for pair in flip_pairs
+                ) / len(flip_pairs)
+                if flip_pairs else 0.0
+            ),
+        }
     metrics["counts"] = dict(Counter(
         f"{OPERATION_NAMES[row['operation']]}:{row['label']}" for row in rows
     ))

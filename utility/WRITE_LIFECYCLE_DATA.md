@@ -164,20 +164,32 @@ python -m utility.train_write_lifecycle \
   --delta-weight 1 \
   --factor-weight 0.5 \
   --pair-weight 1 \
+  --pair-direction-weight 0.25 \
+  --pair-margin 0.05 \
   --sign-margin 0.10 \
-  --uncertainty-band 0.10
+  --uncertainty-band 0.10 \
+  --lr-schedule cosine \
+  --warmup-ratio 0.05 \
+  --min-lr-ratio 0.10 \
+  --save-predictions
 ```
 
 Both operation routes share the entire projection, attention stack, seven-factor
 head, and signed-utility head. Operation selects the structured query/support
 route but has no learned embedding. Training jointly optimizes a sign-margin
 loss, signed utility Smooth L1, seven-factor Smooth L1, and paired
-natural-counterfactual delta-change loss. KEEP is always derived as
+natural-counterfactual delta-change regression plus a direction-margin loss.
+KEEP is always derived as
 `delta_utility > 0`, so classification and signed utility cannot disagree at
-inference. Near-zero targets receive proportionally weaker sign supervision.
+inference. Near-zero nonzero targets receive proportionally weaker sign
+supervision. Exact-zero targets retain a zero regression target and receive
+only a one-sided boundary loss when incorrectly predicted above zero. The
+default warmup and cosine decay reduce late-epoch decision-boundary oscillation.
 The primary checkpoint is selected by training balanced accuracy, with separate
 `.best_delta.pt` and `.last.pt` checkpoints also saved. With `--all-train`, all
-of these remain in-sample criteria and no validation/test claim is made.
+of these remain in-sample criteria and no validation/test claim is made. Metrics
+include negative recall, delta bias, per-state-variant results, pair direction
+accuracy, and counterfactual sign-flip response.
 
 ## 6. Export predictions from an existing checkpoint
 

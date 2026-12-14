@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import sys
 from pathlib import Path
@@ -41,6 +42,11 @@ def evaluate(model, loader, device, factor_names) -> tuple[dict, list[dict]]:
     with torch.inference_mode():
         for batch in loader:
             case_ids = batch["case_id"]
+            group_ids = batch["group_id"]
+            sample_ids = batch["sample_id"]
+            state_variants = batch["state_variant"]
+            pair_ids = batch["pair_id"]
+            pair_roles = batch["pair_role"]
             batch = move_batch(batch, device)
             outputs = forward_batch(model, batch)
             factor_predictions = outputs["factor_scores"].cpu().tolist()
@@ -50,12 +56,22 @@ def evaluate(model, loader, device, factor_names) -> tuple[dict, list[dict]]:
             operations = batch["operation"].cpu().tolist()
             labels = batch["label"].long().cpu().tolist()
             for values in zip(
-                case_ids, operations, labels, deltas, delta_targets,
+                case_ids, group_ids, sample_ids, state_variants,
+                pair_ids, pair_roles, operations, labels, deltas, delta_targets,
                 factor_predictions, factor_targets,
             ):
-                case_id, operation, label, delta, delta_target, factors, targets = values
+                (
+                    case_id, group_id, sample_id, state_variant,
+                    pair_id, pair_role, operation, label, delta, delta_target,
+                    factors, targets,
+                ) = values
                 rows.append({
                     "case_id": case_id,
+                    "group_id": group_id,
+                    "sample_id": sample_id,
+                    "state_variant": state_variant,
+                    "pair_id": pair_id,
+                    "pair_role": pair_role,
                     "operation": operation,
                     "label": label,
                     "prediction": int(delta > 0),
@@ -84,9 +100,16 @@ def main() -> int:
     parser.add_argument("--delta-weight", type=float, default=1.0)
     parser.add_argument("--factor-weight", type=float, default=0.5)
     parser.add_argument("--pair-weight", type=float, default=1.0)
+    parser.add_argument("--pair-direction-weight", type=float, default=0.25)
+    parser.add_argument("--pair-margin", type=float, default=0.05)
     parser.add_argument("--sign-margin", type=float, default=0.10)
     parser.add_argument("--uncertainty-band", type=float, default=0.10)
     parser.add_argument("--grad-clip", type=float, default=1.0)
+    parser.add_argument(
+        "--lr-schedule", choices=("constant", "cosine"), default="cosine"
+    )
+    parser.add_argument("--warmup-ratio", type=float, default=0.05)
+    parser.add_argument("--min-lr-ratio", type=float, default=0.10)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--device")
     parser.add_argument("--num-workers", type=int, default=0)
@@ -94,8 +117,15 @@ def main() -> int:
     args = parser.parse_args()
     if args.epochs < 1 or args.batch_size < 2:
         raise ValueError("epochs and batch-size must be positive")
-    if args.sign_margin < 0 or args.uncertainty_band <= 0:
+    if (
+        args.sign_margin < 0 or args.pair_margin < 0
+        or args.uncertainty_band <= 0 or args.pair_direction_weight < 0
+    ):
         raise ValueError("sign-margin must be non-negative and uncertainty-band positive")
+    if not 0.0 <= args.warmup_ratio < 1.0:
+        raise ValueError("warmup-ratio must be in [0, 1)")
+    if not 0.0 < args.min_lr_ratio <= 1.0:
+        raise ValueError("min-lr-ratio must be in (0, 1]")
     seed_everything(args.seed)
     device = torch.device(
         args.device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -135,6 +165,19 @@ def main() -> int:
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=args.lr, weight_decay=args.weight_decay
     )
+    total_steps = args.epochs * len(train_loader)
+    warmup_steps = int(total_steps * args.warmup_ratio)
+
+    def lr_multiplier(step: int) -> float:
+        if args.lr_schedule == "constant":
+            return 1.0
+        if warmup_steps and step < warmup_steps:
+            return max(1, step + 1) / warmup_steps
+        progress = (step - warmup_steps) / max(1, total_steps - warmup_steps)
+        cosine = 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress)))
+        return args.min_lr_ratio + (1.0 - args.min_lr_ratio) * cosine
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_multiplier)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     history_path = output.with_suffix(output.suffix + ".history.jsonl")
@@ -153,7 +196,8 @@ def main() -> int:
         model.train()
         totals = {
             "loss": 0.0, "sign": 0.0, "delta": 0.0,
-            "factors": 0.0, "pair": 0.0, "pairs": 0.0,
+            "factors": 0.0, "pair": 0.0, "pair_regression": 0.0,
+            "pair_direction": 0.0, "pairs": 0.0,
         }
         examples = 0
         for batch in train_loader:
@@ -167,12 +211,15 @@ def main() -> int:
                 args.delta_weight,
                 args.factor_weight,
                 args.pair_weight,
+                args.pair_direction_weight,
+                args.pair_margin,
                 args.sign_margin,
                 args.uncertainty_band,
             )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
             optimizer.step()
+            scheduler.step()
             totals["loss"] += float(loss.detach()) * batch_size
             for name, value in components.items():
                 totals[name] += value * batch_size
@@ -184,6 +231,7 @@ def main() -> int:
             "epoch": epoch,
             "loss": {key: value / examples for key, value in totals.items()},
             "train_metrics": train_metrics,
+            "learning_rate": optimizer.param_groups[0]["lr"],
         }
         with history_path.open("a", encoding="utf-8") as target:
             target.write(json.dumps(summary, ensure_ascii=False) + "\n")
@@ -215,8 +263,16 @@ def main() -> int:
                 "delta": args.delta_weight,
                 "factors": args.factor_weight,
                 "pair": args.pair_weight,
+                "pair_direction": args.pair_direction_weight,
+                "pair_margin": args.pair_margin,
                 "sign_margin": args.sign_margin,
                 "uncertainty_band": args.uncertainty_band,
+            },
+            "optimization": {
+                "lr": args.lr,
+                "lr_schedule": args.lr_schedule,
+                "warmup_ratio": args.warmup_ratio,
+                "min_lr_ratio": args.min_lr_ratio,
             },
             "decision_rule": "KEEP iff delta_utility > 0",
             "operation_routing": "parameter-free structured routing; shared parameters",

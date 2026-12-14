@@ -104,7 +104,10 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         loss.backward()
         self.assertTrue(torch.isfinite(loss))
         self.assertEqual(
-            set(components), {"sign", "delta", "factors", "pair", "pairs"}
+            set(components), {
+                "sign", "delta", "factors", "pair", "pair_regression",
+                "pair_direction", "pairs",
+            }
         )
         self.assertTrue(any(parameter.grad is not None for parameter in model.parameters()))
         self.assertFalse(any("operation_embedding" in name for name, _ in model.named_parameters()))
@@ -163,6 +166,41 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             self.assertEqual({records[index]["pair_id"] for index in batch}, {
                 records[batch[0]]["pair_id"]
             })
+
+    def test_zero_delta_reject_gets_boundary_pressure_without_negative_margin(self):
+        outputs = {
+            "delta_utility": torch.tensor([0.2, -0.2], requires_grad=True),
+            "factor_scores": torch.full((2, 7), 0.5, requires_grad=True),
+        }
+        batch = {
+            "label": torch.tensor([0.0, 0.0]),
+            "delta_target": torch.tensor([0.0, 0.0]),
+            "factor_targets": torch.full((2, 7), 0.5),
+            "sample_weight": torch.ones(2),
+            "pair_id": ["a", "b"],
+            "pair_role": ["unpaired", "unpaired"],
+        }
+        _, components = lifecycle_loss(outputs, batch, 1.0, 0.0, 0.0)
+        self.assertAlmostEqual(components["sign"], 0.1, places=6)
+
+    def test_pair_direction_penalizes_counterfactual_change_in_wrong_direction(self):
+        outputs = {
+            "delta_utility": torch.tensor([0.2, -0.2], requires_grad=True),
+            "factor_scores": torch.full((2, 7), 0.5, requires_grad=True),
+        }
+        batch = {
+            "label": torch.tensor([0.0, 1.0]),
+            "delta_target": torch.tensor([-0.3, 0.3]),
+            "factor_targets": torch.full((2, 7), 0.5),
+            "sample_weight": torch.ones(2),
+            "pair_id": ["a", "a"],
+            "pair_role": ["natural", "counterfactual"],
+        }
+        _, components = lifecycle_loss(
+            outputs, batch, 0.0, 0.0, 0.0,
+            pair_weight=1.0, pair_direction_weight=1.0, pair_margin=0.05,
+        )
+        self.assertGreater(components["pair_direction"], 0.0)
 
 
 if __name__ == "__main__":

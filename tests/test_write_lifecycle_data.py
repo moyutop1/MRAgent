@@ -147,6 +147,10 @@ class WriteLifecycleDataTests(unittest.TestCase):
             "tag_content_decision": score(0.50),
         }
         group["judge_model"] = "fake"
+        group["judge_provider"] = "fake-provider"
+        group["judge_policy_version"] = "paired-v3-test"
+        group["judge_prompt_sha256"] = "prompt-hash"
+        group["pair_payload_sha256"] = "payload-hash"
         normalized = validate_judgment(group, group["judgment"])
         self.assertEqual(normalized["cue_decisions"][1]["delta_utility"], -0.1)
         # Add another graph so graph-held-out splitting has a training graph.
@@ -165,6 +169,9 @@ class WriteLifecycleDataTests(unittest.TestCase):
         )
         self.assertEqual(tag_row["candidate"]["accepted_cues"], ["A"])
         self.assertEqual(tag_row["label"], 1)
+        self.assertEqual(tag_row["judge_policy_version"], "paired-v3-test")
+        self.assertEqual(tag_row["judge_prompt_sha256"], "prompt-hash")
+        self.assertEqual(tag_row["pair_payload_sha256"], "payload-hash")
         cue_rows = [
             row for row in rows
             if row["sample_id"] == "conv-1" and row["operation"] == "WRITE_CUE"

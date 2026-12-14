@@ -301,7 +301,11 @@ def build_parser() -> argparse.ArgumentParser:
     finalize.add_argument("--input", required=True)
     finalize.add_argument(
         "--prepared-input", required=True,
-        help="Original prepare output; prevents finalizing a partial judge run.",
+        help=(
+            "Original prepare output, or a previous complete judged output used "
+            "as an independent group inventory; prevents finalizing a partial "
+            "judge run."
+        ),
     )
     finalize.add_argument("--output", required=True)
     split = finalize.add_mutually_exclusive_group(required=True)

@@ -241,15 +241,74 @@ also contains the direction term. Exact checkpoint, history, metrics, and
 prediction artifacts remain on the AutoDL experiment host unless separately
 copied into this repository.
 
+## Cross-conversation v2 result and label-policy diagnosis
+
+The first `conv-42` evaluation of the epoch-16 v2 checkpoints did not pass the
+stage-1 gate. The primary, best-delta, and last artifacts all resolved to the
+same epoch-16 model and produced approximately:
+
+```text
+accuracy=0.6998
+balanced_accuracy=0.7169
+delta_mae=0.1755
+factor_mae=0.1136
+WRITE_CUE accuracy=0.6452
+WRITE_TAG_CONTENT accuracy=0.8982
+pair_direction_accuracy=0.6958
+sign_flip_pair_accuracy=0.4219
+```
+
+Case-by-case comparison confirmed that finalized rows exactly matched their v2
+Judge outputs; the loss of transfer was not caused by row alignment or encoding.
+The material problem was annotation-policy drift:
+
+- exact-coverage Cue relations were positive in `60.61%` of training cases but
+  only `2.58%` of `conv-42` cases;
+- exact Tag+Content duplicates were positive in `66.77%` of training cases but
+  only `2.25%` of `conv-42` cases;
+- generic participant-name Cues received many small positive training labels
+  while the development Judge treated almost all such cases as redundant;
+- natural and counterfactual states were judged independently, so synthetic
+  memory items sometimes changed grounding even though SOURCE was unchanged.
+
+Do not tune the model against this inconsistent target or advance to RETRIEVE.
+Both the `conv-26/41` training labels and `conv-42` development labels must be
+re-judged under the same paired policy first.
+
+## Current paired v3 label repair
+
+`utility.rejudge_write_lifecycle_pairs` implements the agreed repair without
+changing the core utility idea or operation structure:
+
+- judge one unchanged proposal's natural and counterfactual states together;
+- derive grounding only from SOURCE and keep it identical across states;
+- require exact Cue relations and exact Tag+Content duplicates to have
+  nonpositive delta;
+- reject positive decisions whose factors or reason state that no marginal
+  value is added;
+- retain provider/model, policy version, prompt SHA256, and pair-payload SHA256
+  in judged and finalized data;
+- validate every completed pair again when resuming.
+
+Expected inventories are 2,326 training pairs / 4,652 groups and 1,139
+`conv-42` pairs / 2,278 groups. The repaired target files are
+`locomo_26_41_train_all_v3.jsonl` and `locomo_42_eval_v3.jsonl`. They are not
+complete until DeepSeek has produced and the validator has accepted every pair.
+Embedding and `.pt` construction are one local encoding step; after local
+OpenRouter encoding, upload only the resulting train/evaluation `.pt` bundles
+to AutoDL for training and evaluation. Do not commit generated judged JSONL,
+embedding caches, or tensor bundles.
+
 ## Settled experimental progression
 
 The next experiments must proceed in the following order:
 
-1. Evaluate the current WRITE checkpoints across conversations. Use `conv-42`
-   as the current development conversation, not as the untouched final test,
-   because it has already been used during earlier MRAgent development. The
-   training conversations are `conv-26` and `conv-41`. Evaluation must use the
-   same lifecycle definition, DeepSeek Judge, OpenRouter
+1. Complete paired-v3 re-judging for training and development, retrain WRITE,
+   then repeat cross-conversation evaluation. Use `conv-42` as the current
+   development conversation, not as the untouched final test, because it has
+   already been used during earlier MRAgent development. The training
+   conversations are `conv-26` and `conv-41`. Evaluation must use the same
+   paired label policy, lifecycle definition, DeepSeek Judge, OpenRouter
    `openai/text-embedding-3-large`, `neighbor_k=8`, and a pure `test` bundle.
 2. If WRITE behavior remains acceptable across conversations, construct
    RETRIEVE supervision with the identical signed delta, binary action rule,
@@ -319,13 +378,16 @@ Implemented/current:
 - strict evaluation-only lifecycle bundles and multi-checkpoint
   cross-conversation evaluation tooling, including leakage checks, critical
   positive recall, and decision regret.
+- paired v3 WRITE re-judging with source-only grounding, duplicate invariants,
+  content fingerprints, resumable pair-level validation, and provenance fields.
 
 Not yet complete:
 
 - constructing RETRIEVE supervision under the same delta/factor schema;
 - mixing WRITE and RETRIEVE records in one joint training dataset;
 - validating that the shared model works across the full lifecycle;
-- executing and interpreting the first `conv-42` cross-conversation WRITE run;
+- completing the v3 DeepSeek re-judging, local encoding, retraining, and the
+  corrected `conv-42` cross-conversation WRITE run;
 - untouched-conversation and cross-dataset generalization evaluation;
 - paper ablations against pure cosine, WRITE-only, RETRIEVE-only, no-state,
   no-pair-loss, and no-structural-feature baselines.

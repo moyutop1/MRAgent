@@ -70,6 +70,75 @@ Failed groups are written to `<output>.errors.jsonl`; a later invocation retries
 them because they are absent from the valid output. Do not mix judge models in
 one output file.
 
+### 2a. Repair v2 labels with the paired v3 policy
+
+The original v2 Judge called natural and counterfactual states independently.
+That allowed the label policy to drift between datasets and occasionally let a
+synthetic memory item change SOURCE grounding. Re-judge each unchanged proposal
+as one natural--counterfactual pair before training again:
+
+```bash
+# Smoke test ten training pairs. Inspect the two output rows per pair first.
+python -m utility.rejudge_write_lifecycle_pairs \
+  --input data/utility/write_lifecycle/locomo_26_41_judged_v2_deepseek.jsonl \
+  --output data/utility/write_lifecycle/locomo_26_41_judged_v3_paired_deepseek.jsonl \
+  --provider deepseek \
+  --model deepseek-chat \
+  --max-pairs 10 \
+  --workers 1
+
+# Resume and finish all 2,326 training pairs.
+python -m utility.rejudge_write_lifecycle_pairs \
+  --input data/utility/write_lifecycle/locomo_26_41_judged_v2_deepseek.jsonl \
+  --output data/utility/write_lifecycle/locomo_26_41_judged_v3_paired_deepseek.jsonl \
+  --provider deepseek \
+  --model deepseek-chat \
+  --workers 2 \
+  --continue-on-error
+
+# Apply the identical policy to all 1,139 conv-42 development pairs.
+python -m utility.rejudge_write_lifecycle_pairs \
+  --input data/utility/write_lifecycle/locomo_42_judged_v2_deepseek.jsonl \
+  --output data/utility/write_lifecycle/locomo_42_judged_v3_paired_deepseek.jsonl \
+  --provider deepseek \
+  --model deepseek-chat \
+  --workers 2 \
+  --continue-on-error
+```
+
+The command is resumable at pair granularity. Run each full command again after
+any failures; a complete verified output prints `pending_this_run=0`. Resume is
+refused if the provider/model, policy hash, prompt hash, or pair payload hash no
+longer matches. Validation also rejects:
+
+- different SOURCE grounding scores across the two memory states;
+- positive utility for an exact Cue--Tag--Content relation;
+- positive utility for an exact Tag+Content duplicate;
+- positive utility paired with zero utility factors or a reason saying that the
+  proposal adds no marginal/retrieval value.
+
+Finalize the repaired labels. The old complete judged files are independent
+group inventories, so they can replace a missing original `groups_v2` file for
+the completeness check:
+
+```bash
+python -m utility.build_write_lifecycle_data finalize \
+  --input data/utility/write_lifecycle/locomo_26_41_judged_v3_paired_deepseek.jsonl \
+  --prepared-input data/utility/write_lifecycle/locomo_26_41_judged_v2_deepseek.jsonl \
+  --output data/utility/write_lifecycle/locomo_26_41_train_all_v3.jsonl \
+  --all-train
+
+python -m utility.build_write_lifecycle_data finalize \
+  --input data/utility/write_lifecycle/locomo_42_judged_v3_paired_deepseek.jsonl \
+  --prepared-input data/utility/write_lifecycle/locomo_42_judged_v2_deepseek.jsonl \
+  --output data/utility/write_lifecycle/locomo_42_eval_v3.jsonl \
+  --evaluation-only
+```
+
+The schema and the core seven-factor utility idea are unchanged. `v3` denotes a
+stricter, paired annotation policy. Policy and payload fingerprints are retained
+in finalized rows for provenance.
+
 ## 3. Finalize both graph-held-out folds
 
 ```bash

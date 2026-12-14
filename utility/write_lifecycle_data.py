@@ -770,7 +770,11 @@ def expand_judged_groups(
             "source": group["source"],
             "memory_state": group["memory_state"],
             "state_summary": group["state_summary"],
+            "judge_provider": group.get("judge_provider"),
             "judge_model": group.get("judge_model"),
+            "judge_policy_version": group.get("judge_policy_version"),
+            "judge_prompt_sha256": group.get("judge_prompt_sha256"),
+            "pair_payload_sha256": group.get("pair_payload_sha256"),
             "pair_role": pair_role,
             "counterfactual_type": group["state_variant"],
         }

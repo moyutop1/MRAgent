@@ -116,6 +116,19 @@ class PairedRejudgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "contradicts its reason"):
             validate_paired_judgment(natural, counter, value)
 
+    def test_accepts_positive_delta_with_negated_already_present_reason(self):
+        natural = group("natural")
+        counter = group("hard_distractor")
+        value = paired_judgment()
+        value["natural"]["tag_content_decision"]["reason"] = (
+            "The proposal adds useful details not already present in memory."
+        )
+        normalized = validate_paired_judgment(natural, counter, value)
+        self.assertEqual(
+            normalized["natural"]["tag_content_decision"]["delta_utility"],
+            0.3,
+        )
+
     def test_rejects_unknown_counterfactual_variant(self):
         with self.assertRaisesRegex(ValueError, "unsupported state_variant"):
             build_pairs([group("natural"), group("mystery")])

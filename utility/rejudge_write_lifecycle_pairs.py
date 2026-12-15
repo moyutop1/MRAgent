@@ -175,9 +175,18 @@ _NONPOSITIVE_REASON_PATTERNS = tuple(
     )
 )
 
+_NEGATED_ALREADY_PATTERN = re.compile(
+    r"\b(?:not|isn't|is not|wasn't|was not|aren't|are not)\s+"
+    r"(?:yet\s+)?already\s+"
+    r"(?:present|represented|covered|stored|exists?)\b"
+)
+
 
 def _reason_denies_marginal_value(reason: object) -> bool:
     normalized = " ".join(str(reason or "").casefold().split())
+    # Do not interpret "not already present" as "already present". Replace
+    # the full negated span before testing unequivocally nonpositive phrases.
+    normalized = _NEGATED_ALREADY_PATTERN.sub("absent", normalized)
     return any(pattern.search(normalized) for pattern in _NONPOSITIVE_REASON_PATTERNS)
 
 
@@ -192,7 +201,10 @@ def _validate_positive_decision(decision: Mapping, field: str) -> None:
     ):
         raise ValueError(f"{field} positive delta contradicts zero utility factor")
     if _reason_denies_marginal_value(decision.get("reason")):
-        raise ValueError(f"{field} positive delta contradicts its reason")
+        raise ValueError(
+            f"{field} positive delta contradicts its reason: "
+            f"{decision.get('reason')!r}"
+        )
 
 
 def validate_paired_judgment(

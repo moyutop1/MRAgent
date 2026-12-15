@@ -169,24 +169,25 @@ _NONPOSITIVE_REASON_PATTERNS = tuple(
         r"\b(?:minimal|negligible) (?:additional |new |marginal )?(?:value|gain|utility)",
         r"\b(?:is|are|seems?|remains?) (?:largely |fully )?(?:redundant|duplicative)\b",
         r"\bexact duplicate\b",
-        r"\balready (?:present|represented|covered|stored|exists?)\b",
         r"\badds? (?:essentially )?no (?:additional |new |marginal |retrieval )?(?:value|gain|utility|access)\b",
         r"\bno (?:additional |new |marginal |retrieval )+(?:value|gain|utility|access)\b",
     )
 )
 
-_NEGATED_ALREADY_PATTERN = re.compile(
+_NEGATED_EXACT_DUPLICATE_PATTERN = re.compile(
     r"\b(?:not|isn't|is not|wasn't|was not|aren't|are not)\s+"
-    r"(?:yet\s+)?already\s+"
-    r"(?:present|represented|covered|stored|exists?)\b"
+    r"(?:an?\s+)?exact duplicate\b"
 )
 
 
 def _reason_denies_marginal_value(reason: object) -> bool:
     normalized = " ".join(str(reason or "").casefold().split())
-    # Do not interpret "not already present" as "already present". Replace
-    # the full negated span before testing unequivocally nonpositive phrases.
-    normalized = _NEGATED_ALREADY_PATTERN.sub("absent", normalized)
+    # Cue-node existence is not Cue-relation duplication; exact duplication is
+    # enforced from graph/state features below. Here only retain unequivocal
+    # free-text contradictions, while respecting "not an exact duplicate".
+    normalized = _NEGATED_EXACT_DUPLICATE_PATTERN.sub(
+        "distinct proposal", normalized
+    )
     return any(pattern.search(normalized) for pattern in _NONPOSITIVE_REASON_PATTERNS)
 
 

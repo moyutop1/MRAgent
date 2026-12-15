@@ -116,18 +116,46 @@ class PairedRejudgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "contradicts its reason"):
             validate_paired_judgment(natural, counter, value)
 
-    def test_accepts_positive_delta_with_negated_already_present_reason(self):
+    def test_accepts_positive_delta_when_existing_cue_adds_new_relation(self):
+        natural = group("natural")
+        counter = group("hard_distractor")
+        reasons = (
+            "Grounded cue already exists but the new Pride relation adds some distinct access.",
+            "Grounded cue already exists with an edge, so the new relation adds only modest distinct access.",
+        )
+        for reason in reasons:
+            with self.subTest(reason=reason):
+                value = paired_judgment()
+                value["natural"]["cue_decisions"][0]["reason"] = reason
+                normalized = validate_paired_judgment(natural, counter, value)
+                self.assertEqual(
+                    normalized["natural"]["cue_decisions"][0]["delta_utility"],
+                    0.4,
+                )
+
+    def test_accepts_positive_delta_when_reason_denies_exact_duplicate(self):
         natural = group("natural")
         counter = group("hard_distractor")
         value = paired_judgment()
         value["natural"]["tag_content_decision"]["reason"] = (
-            "The proposal adds useful details not already present in memory."
+            "The grounded Tag+Content is not an exact duplicate and adds a "
+            "modest distinct gratitude retrieval point."
         )
         normalized = validate_paired_judgment(natural, counter, value)
         self.assertEqual(
             normalized["natural"]["tag_content_decision"]["delta_utility"],
             0.3,
         )
+
+    def test_rejects_positive_delta_for_stated_exact_duplicate(self):
+        natural = group("natural")
+        counter = group("hard_distractor")
+        value = paired_judgment()
+        value["natural"]["tag_content_decision"]["reason"] = (
+            "The proposal is an exact duplicate."
+        )
+        with self.assertRaisesRegex(ValueError, "contradicts its reason"):
+            validate_paired_judgment(natural, counter, value)
 
     def test_rejects_unknown_counterfactual_variant(self):
         with self.assertRaisesRegex(ValueError, "unsupported state_variant"):

@@ -88,6 +88,26 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             weight_mode="sqrt", weight_cap=5.0, storage_dtype=torch.float32,
         )
 
+    def test_source_caption_and_atomic_duplicate_feature_are_encoded(self):
+        from utility.write_lifecycle_encoding import (
+            STRUCTURAL_FEATURE_NAMES,
+            source_texts,
+            structured_text_record,
+        )
+
+        row = finalized_row(
+            "g-caption:WRITE_TAG_CONTENT",
+            "WRITE_TAG_CONTENT",
+            -0.2,
+            1.0,
+        )
+        row["source"]["image_caption"] = "a cup of tea on a table"
+        row["candidate"]["tag_content_exact_exists"] = True
+        record = structured_text_record(row)
+        self.assertIn("Image: a cup of tea on a table", record["context_texts"])
+        index = STRUCTURAL_FEATURE_NAMES.index("tag_content_exact_exists")
+        self.assertEqual(record["structural_features"][index], 1.0)
+
     def test_indexed_bundle_routes_both_operations_and_backpropagates(self):
         bundle = self.make_bundle()
         dataset = IndexedLifecycleDataset(bundle)

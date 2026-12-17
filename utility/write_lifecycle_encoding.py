@@ -17,7 +17,7 @@ import torch
 from utility.write_lifecycle_data import FACTOR_NAMES, SCHEMA_VERSION
 
 
-ENCODING_SCHEMA_VERSION = "write-lifecycle-indexed-embeddings-v2"
+ENCODING_SCHEMA_VERSION = "write-lifecycle-indexed-embeddings-v3"
 OPERATION_IDS = {"WRITE_CUE": 0, "WRITE_TAG_CONTENT": 1}
 OPERATION_NAMES = {value: key for key, value in OPERATION_IDS.items()}
 DATE_RE = re.compile(r"(\d{4})[-/](\d{2})[-/](\d{2})")
@@ -29,6 +29,7 @@ STRUCTURAL_FEATURE_NAMES = (
     "cue_tag_exact_exists",
     "cue_tag_edge_count_scaled",
     "cue_tag_content_max_similarity",
+    "tag_content_exact_exists",
     "full_memory_count_scaled",
     "visible_memory_count_scaled",
     "accepted_cue_count_scaled",
@@ -80,6 +81,9 @@ def source_texts(source: Mapping) -> list[str]:
         speaker = clean_text(source.get("speaker"))
         if text:
             rows.append(f"{speaker}: {text}" if speaker else text)
+    image_caption = clean_text(source.get("image_caption"))
+    if image_caption:
+        rows.append(f"Image: {image_caption}")
     if not rows:
         raise ValueError("source has no usable text")
     return rows
@@ -152,6 +156,7 @@ def structural_vector(
         float(bool(graph.get("cue_tag_exact_exists"))),
         scaled_count(graph.get("cue_tag_edge_count")),
         float(graph.get("cue_tag_content_max_similarity") or 0.0),
+        float(bool(graph.get("tag_content_exact_exists"))),
         scaled_count(state_summary.get("full_memory_count")),
         scaled_count(state_summary.get("visible_relevant_count")),
         scaled_count(accepted_cue_count),
@@ -187,6 +192,9 @@ def structured_text_record(row: Mapping) -> dict:
         ]
         graph_features = aggregate_graph_features(
             candidate.get("accepted_cue_graph_features") or []
+        )
+        graph_features["tag_content_exact_exists"] = bool(
+            candidate.get("tag_content_exact_exists")
         )
         accepted_cue_count = len(support_texts)
     query_texts = [text for text in query_texts if text]

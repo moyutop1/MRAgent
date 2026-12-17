@@ -128,7 +128,7 @@ def raw_turn_map(sample: Mapping) -> dict[str, dict]:
             turn_id = turn["dia_id"]
             if turn_id in result:
                 raise ValueError(f"duplicate raw dialogue id {turn_id}")
-            result[turn_id] = {
+            source = {
                 "origin": turn_id,
                 "speaker": turn.get("speaker"),
                 "text": turn.get("text"),
@@ -147,6 +147,15 @@ def raw_turn_map(sample: Mapping) -> dict[str, dict]:
                     ]
                 ],
             }
+            image_caption = " ".join(
+                str(turn.get("blip_caption") or "").split()
+            )
+            if image_caption:
+                # The image is part of the original LoCoMo turn.  Preserve its
+                # supplied caption as source evidence instead of forcing the
+                # evaluator to infer visual content from rewrite output alone.
+                source["image_caption"] = image_caption
+            result[turn_id] = source
     return result
 
 
@@ -757,6 +766,13 @@ def expand_judged_groups(
             for item in judgment["cue_decisions"]
             if item["delta_utility"] > 0
         ]
+        proposal_tag = normalized_text(group["proposal"].get("tag"))
+        proposal_content = normalized_text(group["proposal"].get("content"))
+        tag_content_exact_exists = any(
+            normalized_text(memory.get("tag")) == proposal_tag
+            and normalized_text(memory.get("content")) == proposal_content
+            for memory in group.get("memory_state") or []
+        )
         base_memory_id = group["proposal"]["memory_id"]
         pair_role = "natural" if group["state_variant"] == "natural" else "counterfactual"
         common = {
@@ -816,6 +832,7 @@ def expand_judged_groups(
                 "accepted_cue_graph_features": [
                     cue_graph[index] for index in accepted_indices
                 ],
+                "tag_content_exact_exists": tag_content_exact_exists,
             },
             "factor_scores": item["scores"],
             "factor_vector": [item["scores"][name] for name in FACTOR_NAMES],
@@ -837,10 +854,22 @@ def expand_judged_groups(
     return rows
 
 
-def inverse_frequency_weights(rows: Sequence[dict]) -> dict[tuple[str, int], float]:
-    """Weights balance operation and label jointly without discarding examples."""
+def inverse_frequency_weights(
+    rows: Sequence[dict],
+    balance_mode: str = "operation-label",
+) -> dict[tuple, float]:
+    """Balance selected training cells without discarding examples."""
+    if balance_mode not in {"operation-label", "operation-state-label"}:
+        raise ValueError(f"unsupported balance mode {balance_mode!r}")
+
+    def key(row: Mapping) -> tuple:
+        base = (row["operation"],)
+        if balance_mode == "operation-state-label":
+            base += (row.get("state_variant", "natural"),)
+        return base + (int(row["label"]),)
+
     counts = Counter(
-        (row["operation"], int(row["label"]))
+        key(row)
         for row in rows if row.get("split") == "train"
     )
     if not counts:
@@ -849,10 +878,16 @@ def inverse_frequency_weights(rows: Sequence[dict]) -> dict[tuple[str, int], flo
     return {key: target / count for key, count in counts.items()}
 
 
-def attach_train_weights(rows: Sequence[dict]) -> dict[tuple[str, int], float]:
-    weights = inverse_frequency_weights(rows)
+def attach_train_weights(
+    rows: Sequence[dict],
+    balance_mode: str = "operation-label",
+) -> dict[tuple, float]:
+    weights = inverse_frequency_weights(rows, balance_mode)
     for row in rows:
-        key = (row["operation"], int(row["label"]))
+        key = (row["operation"],)
+        if balance_mode == "operation-state-label":
+            key += (row.get("state_variant", "natural"),)
+        key += (int(row["label"]),)
         row["sample_weight"] = (
             round(weights.get(key, 1.0), 8)
             if row.get("split") == "train"

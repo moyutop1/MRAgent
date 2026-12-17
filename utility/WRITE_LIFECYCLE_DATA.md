@@ -139,6 +139,91 @@ The schema and the core seven-factor utility idea are unchanged. `v3` denotes a
 stricter, paired annotation policy. Policy and payload fingerprints are retained
 in finalized rows for provenance.
 
+### 2b. Source-complete v4 data for multimodal turns
+
+The v3 cross-conversation audit found that original LoCoMo turns containing an
+image lost their supplied `blip_caption` when lifecycle SOURCE was built. The
+rewrite proposal retained phrases such as `shared a photo of ...`, but the
+evaluator received only dialogue text. V4 preserves the original caption as
+SOURCE evidence, adds it as a separate encoder context item, and adds an exact
+Tag+Content duplicate structural feature.
+
+Prepare source-complete groups on AutoDL:
+
+```bash
+python -m utility.build_write_lifecycle_data prepare \
+  --dataset data/dataset_locomo.json \
+  --baseline-dir data/locomo/MRAgent_baseline \
+  --samples conv-26 conv-41 \
+  --output data/utility/write_lifecycle/locomo_26_41_groups_v4.jsonl.gz
+
+python -m utility.build_write_lifecycle_data prepare \
+  --dataset data/dataset_locomo.json \
+  --baseline-dir data/locomo/MRAgent_baseline \
+  --samples conv-42 \
+  --output data/utility/write_lifecycle/locomo_42_groups_v4.jsonl.gz
+```
+
+Seed judgments whose complete public payload is unchanged, then re-judge only
+the image-source pairs. Hash comparison is exact; a changed SOURCE cannot be
+silently copied. Start with ten changed training pairs:
+
+```bash
+python -m utility.rejudge_write_lifecycle_pairs \
+  --input data/utility/write_lifecycle/locomo_26_41_groups_v4.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_26_41_judged_v4_paired_deepseek.jsonl \
+  --seed-from data/utility/write_lifecycle/locomo_26_41_judged_v3_paired_deepseek.jsonl \
+  --provider deepseek \
+  --model deepseek-chat \
+  --max-pairs 10 \
+  --workers 1
+```
+
+After inspection, resume training and development data:
+
+```bash
+python -m utility.rejudge_write_lifecycle_pairs \
+  --input data/utility/write_lifecycle/locomo_26_41_groups_v4.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_26_41_judged_v4_paired_deepseek.jsonl \
+  --seed-from data/utility/write_lifecycle/locomo_26_41_judged_v3_paired_deepseek.jsonl \
+  --provider deepseek \
+  --model deepseek-chat \
+  --workers 2 \
+  --continue-on-error
+
+python -m utility.rejudge_write_lifecycle_pairs \
+  --input data/utility/write_lifecycle/locomo_42_groups_v4.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_42_judged_v4_paired_deepseek.jsonl \
+  --seed-from data/utility/write_lifecycle/locomo_42_judged_v3_paired_deepseek.jsonl \
+  --provider deepseek \
+  --model deepseek-chat \
+  --workers 2 \
+  --continue-on-error
+```
+
+Expected changed inventories are 643 training pairs and 298 `conv-42` pairs.
+Repeat each command until `pending_this_run=0`. Finalize with state-aware label
+weights so rare but valid saturation positives are not hidden by the aggregate
+operation/label distribution:
+
+```bash
+python -m utility.build_write_lifecycle_data finalize \
+  --input data/utility/write_lifecycle/locomo_26_41_judged_v4_paired_deepseek.jsonl \
+  --prepared-input data/utility/write_lifecycle/locomo_26_41_groups_v4.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_26_41_train_all_v4.jsonl \
+  --all-train \
+  --balance-mode operation-state-label
+
+python -m utility.build_write_lifecycle_data finalize \
+  --input data/utility/write_lifecycle/locomo_42_judged_v4_paired_deepseek.jsonl \
+  --prepared-input data/utility/write_lifecycle/locomo_42_groups_v4.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_42_eval_v4.jsonl \
+  --evaluation-only
+```
+
+V4 requires new embedding caches and tensor bundles because both the ordered
+text inventory and structural dimension changed. Do not reuse v3 caches.
+
 ## 3. Finalize both graph-held-out folds
 
 ```bash

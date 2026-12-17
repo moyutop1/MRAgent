@@ -17,7 +17,9 @@ from utility.write_lifecycle_encoding import ENCODING_SCHEMA_VERSION, OPERATION_
 class IndexedLifecycleDataset(Dataset):
     def __init__(self, bundle: dict):
         if bundle.get("schema_version") not in {
-            ENCODING_SCHEMA_VERSION, "write-lifecycle-indexed-embeddings-v1"
+            ENCODING_SCHEMA_VERSION,
+            "write-lifecycle-indexed-embeddings-v2",
+            "write-lifecycle-indexed-embeddings-v1",
         }:
             raise ValueError(
                 f"unsupported bundle schema {bundle.get('schema_version')!r}"

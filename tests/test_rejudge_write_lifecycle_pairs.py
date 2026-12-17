@@ -1,7 +1,15 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
 from utility.rejudge_write_lifecycle_pairs import (
     build_pairs,
+    JUDGE_POLICY_VERSION,
+    POLICY_PROMPT_SHA256,
+    payload_sha256,
+    seed_unchanged_pairs,
     validate_paired_judgment,
 )
 from utility.write_lifecycle_data import FACTOR_NAMES
@@ -160,6 +168,54 @@ class PairedRejudgeTests(unittest.TestCase):
     def test_rejects_unknown_counterfactual_variant(self):
         with self.assertRaisesRegex(ValueError, "unsupported state_variant"):
             build_pairs([group("natural"), group("mystery")])
+
+    def test_seeds_only_identical_paired_payloads(self):
+        natural = group("natural")
+        counter = group("hard_distractor")
+        judgments = paired_judgment()
+        fingerprint = payload_sha256(natural, counter)
+        common = {
+            "judge_provider": "deepseek",
+            "judge_model": "deepseek-chat",
+            "judge_policy_version": JUDGE_POLICY_VERSION,
+            "judge_prompt_sha256": POLICY_PROMPT_SHA256,
+            "pair_payload_sha256": fingerprint,
+        }
+        old_rows = [
+            {**natural, **common, "judgment": judgments["natural"]},
+            {**counter, **common, "judgment": judgments["counterfactual"]},
+        ]
+        args = SimpleNamespace(provider="deepseek", model="deepseek-chat")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            seed = root / "old.jsonl"
+            seed.write_text(
+                "".join(json.dumps(row) + "\n" for row in old_rows),
+                encoding="utf-8",
+            )
+            output = root / "seeded.jsonl"
+            count = seed_unchanged_pairs(
+                output, [(natural, counter)], seed, args
+            )
+            self.assertEqual(count, 1)
+            self.assertEqual(len(output.read_text().splitlines()), 2)
+
+            changed_natural = dict(natural)
+            changed_natural["source"] = {
+                **natural["source"],
+                "image_caption": "a new source image",
+            }
+            changed_counter = dict(counter)
+            changed_counter["source"] = changed_natural["source"]
+            changed_output = root / "changed.jsonl"
+            count = seed_unchanged_pairs(
+                changed_output,
+                [(changed_natural, changed_counter)],
+                seed,
+                args,
+            )
+            self.assertEqual(count, 0)
+            self.assertFalse(changed_output.exists())
 
 
 if __name__ == "__main__":

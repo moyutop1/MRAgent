@@ -386,12 +386,85 @@ def _validated_completed(output: Path, pairs: Sequence[tuple[dict, dict]], args)
     return complete
 
 
+def seed_unchanged_pairs(
+    output: Path,
+    pairs: Sequence[tuple[dict, dict]],
+    seed_from: Path | None,
+    args,
+) -> int:
+    """Reuse old judgments only when their complete public payload is identical."""
+    if seed_from is None or output.exists():
+        return 0
+    old_pairs = build_pairs(read_jsonl(seed_from))
+    old_by_memory = {
+        natural["proposal"]["memory_id"]: (natural, counter)
+        for natural, counter in old_pairs
+    }
+    reusable_rows = []
+    for natural, counter in pairs:
+        memory_id = natural["proposal"]["memory_id"]
+        old_pair = old_by_memory.get(memory_id)
+        if old_pair is None:
+            continue
+        old_natural, old_counter = old_pair
+        old_rows = (old_natural, old_counter)
+        if any(
+            row.get("judge_provider") != args.provider
+            or row.get("judge_model") != args.model
+            or row.get("judge_policy_version") != JUDGE_POLICY_VERSION
+            or row.get("judge_prompt_sha256") != POLICY_PROMPT_SHA256
+            for row in old_rows
+        ):
+            continue
+        fingerprint = payload_sha256(natural, counter)
+        if any(
+            row.get("pair_payload_sha256") != fingerprint
+            for row in old_rows
+        ):
+            continue
+        judgments = validate_paired_judgment(
+            natural,
+            counter,
+            {
+                "natural": old_natural["judgment"],
+                "counterfactual": old_counter["judgment"],
+            },
+        )
+        common = {
+            "judge_provider": args.provider,
+            "judge_model": args.model,
+            "judge_policy_version": JUDGE_POLICY_VERSION,
+            "judge_prompt_sha256": POLICY_PROMPT_SHA256,
+            "pair_payload_sha256": fingerprint,
+        }
+        reusable_rows.extend((
+            {**natural, **common, "judgment": judgments["natural"]},
+            {
+                **counter,
+                **common,
+                "judgment": judgments["counterfactual"],
+            },
+        ))
+    if reusable_rows:
+        with output.open("w", encoding="utf-8") as target:
+            for row in reusable_rows:
+                target.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return len(reusable_rows) // 2
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Re-judge natural/counterfactual WRITE groups in paired requests."
     )
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument(
+        "--seed-from",
+        help=(
+            "Previous complete paired-judge output. Judgments are copied only "
+            "when provider/model/policy and the full public payload hash match."
+        ),
+    )
     parser.add_argument("--provider", choices=("openrouter", "deepseek"), default="deepseek")
     parser.add_argument("--model", default="deepseek-chat")
     parser.add_argument("--workers", type=int, default=2)
@@ -424,9 +497,13 @@ def main() -> int:
     output = Path(args.output)
     if Path(args.input).resolve() == output.resolve():
         raise ValueError("input and output must be different files")
+    seed_from = Path(args.seed_from) if args.seed_from else None
+    if seed_from is not None and seed_from.resolve() == output.resolve():
+        raise ValueError("seed-from and output must be different files")
     output.parent.mkdir(parents=True, exist_ok=True)
     if args.overwrite and output.exists():
         output.unlink()
+    seeded = seed_unchanged_pairs(output, pairs, seed_from, args)
     completed = _validated_completed(output, pairs, args)
     pending = [
         pair for pair in pairs
@@ -436,7 +513,7 @@ def main() -> int:
         pending = pending[:args.max_pairs]
     print(
         f"policy={JUDGE_POLICY_VERSION} prompt_sha256={POLICY_PROMPT_SHA256} "
-        f"pairs={len(pairs)} completed={len(completed)} "
+        f"pairs={len(pairs)} seeded={seeded} completed={len(completed)} "
         f"pending_this_run={len(pending)}"
     )
     if not pending:

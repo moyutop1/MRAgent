@@ -244,7 +244,7 @@ def command_finalize(args: argparse.Namespace) -> int:
             row["sample_weight"] = 1.0
         weights = {}
     else:
-        weights = attach_train_weights(rows)
+        weights = attach_train_weights(rows, args.balance_mode)
     write_jsonl(args.output, rows)
     print(f"saved records: {args.output}")
     print(f"groups={len(groups)} records={len(rows)}")
@@ -322,6 +322,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     finalize.add_argument("--validation-fraction", type=float, default=0.2)
+    finalize.add_argument(
+        "--balance-mode",
+        choices=("operation-label", "operation-state-label"),
+        default="operation-label",
+        help=(
+            "Training weight cells. operation-state-label protects rare "
+            "counterfactual state/label combinations without deleting rows."
+        ),
+    )
     finalize.set_defaults(handler=command_finalize)
     return parser
 

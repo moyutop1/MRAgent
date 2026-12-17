@@ -1,3 +1,4 @@
+import copy
 import json
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from utility.write_lifecycle_data import (
     attach_train_weights,
     build_judge_groups,
     expand_judged_groups,
+    inverse_frequency_weights,
     load_sample_events,
     public_judge_payload,
     validate_judgment,
@@ -42,7 +44,10 @@ class WriteLifecycleDataTests(unittest.TestCase):
                 "speaker_b": "B",
                 "session_1_date_time": "2024-01-01",
                 "session_1": [
-                    {"speaker": "A", "dia_id": "D1:1", "text": "A likes tea."},
+                    {
+                        "speaker": "A", "dia_id": "D1:1", "text": "A likes tea.",
+                        "blip_caption": "a cup of tea on a table",
+                    },
                     {"speaker": "B", "dia_id": "D1:2", "text": "B likes coffee."},
                 ],
                 "session_2_date_time": "2024-01-02",
@@ -92,6 +97,10 @@ class WriteLifecycleDataTests(unittest.TestCase):
         self.assertEqual(len(events), 3)
         self.assertEqual(events[0]["memory_id"], "conv-1:D1:1-1")
         self.assertEqual(events[0]["source"]["text"], "A likes tea.")
+        self.assertEqual(
+            events[0]["source"]["image_caption"],
+            "a cup of tea on a table",
+        )
         self.assertEqual(events[0]["cue_candidates"], ["A", "tea"])
 
     def test_groups_are_precommit_and_hide_perturbation_from_judge(self):
@@ -168,6 +177,7 @@ class WriteLifecycleDataTests(unittest.TestCase):
             and row["operation"] == "WRITE_TAG_CONTENT"
         )
         self.assertEqual(tag_row["candidate"]["accepted_cues"], ["A"])
+        self.assertFalse(tag_row["candidate"]["tag_content_exact_exists"])
         self.assertEqual(tag_row["label"], 1)
         self.assertEqual(tag_row["judge_policy_version"], "paired-v3-test")
         self.assertEqual(tag_row["judge_prompt_sha256"], "prompt-hash")
@@ -177,6 +187,24 @@ class WriteLifecycleDataTests(unittest.TestCase):
             if row["sample_id"] == "conv-1" and row["operation"] == "WRITE_CUE"
         ]
         self.assertEqual([row["label"] for row in cue_rows], [1, 0])
+
+        duplicate = copy.deepcopy(group)
+        duplicate["group_id"] += ":duplicate-test"
+        duplicate["state_variant"] = "exact_coverage"
+        duplicate["memory_state"] = [{
+            "tag": duplicate["proposal"]["tag"],
+            "content": duplicate["proposal"]["content"],
+        }]
+        duplicate_rows = expand_judged_groups(
+            [duplicate], evaluation_only=True
+        )
+        duplicate_tag = next(
+            row for row in duplicate_rows
+            if row["operation"] == "WRITE_TAG_CONTENT"
+        )
+        self.assertTrue(
+            duplicate_tag["candidate"]["tag_content_exact_exists"]
+        )
         rows[0]["split"] = "train"
         weights = attach_train_weights(rows)
         self.assertTrue(weights)
@@ -233,6 +261,28 @@ class WriteLifecycleDataTests(unittest.TestCase):
     def test_split_modes_are_mutually_exclusive(self):
         with self.assertRaisesRegex(ValueError, "select exactly one"):
             expand_judged_groups([], all_train=True, evaluation_only=True)
+
+    def test_state_aware_weights_upweight_rare_state_label_cells(self):
+        rows = [
+            {
+                "operation": "WRITE_CUE", "state_variant": "natural",
+                "label": 1, "split": "train",
+            }
+            for _ in range(10)
+        ]
+        rows.append({
+            "operation": "WRITE_CUE",
+            "state_variant": "cue_tag_saturation",
+            "label": 1,
+            "split": "train",
+        })
+        weights = inverse_frequency_weights(
+            rows, balance_mode="operation-state-label"
+        )
+        self.assertGreater(
+            weights[("WRITE_CUE", "cue_tag_saturation", 1)],
+            weights[("WRITE_CUE", "natural", 1)],
+        )
 
 
 if __name__ == "__main__":

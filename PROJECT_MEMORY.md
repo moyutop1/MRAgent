@@ -1,6 +1,6 @@
 # MRAgent full-lifecycle memory utility project context
 
-Last updated: 2026-12-14
+Last updated: 2026-12-17
 
 This file is the project-scoped long-term context for future Codex sessions.
 It records settled research decisions, the current experiment setup, known
@@ -299,16 +299,61 @@ OpenRouter encoding, upload only the resulting train/evaluation `.pt` bundles
 to AutoDL for training and evaluation. Do not commit generated judged JSONL,
 embedding caches, or tensor bundles.
 
+## WRITE v3 cross-conversation result and source-input diagnosis
+
+The epoch-16 v3 model fit `conv-26/41` with training balanced accuracy `0.9844`
+and delta MAE `0.0519`. On `conv-42` it achieved:
+
+```text
+accuracy=0.8825
+balanced_accuracy=0.8576
+delta_mae=0.1265
+factor_mae=0.0946
+normalized_decision_regret=0.0930
+pair_direction_accuracy=0.9738
+critical_positive_recall(delta>=0.30)=0.9276
+```
+
+This is a large improvement over v2 and shows that paired labels restored
+state-sensitive behavior. It does not yet pass stage 1: delta MAE and critical
+positive recall miss their gates, Cue recall is `0.7319`, and all 33 positive
+`cue_tag_saturation` records were predicted negative.
+
+A bias sweep confirmed a real global negative offset: `+0.07` produces
+balanced accuracy `0.8751`, delta MAE `0.1149`, and critical-positive recall
+`0.9505`. This is diagnostic only, not an accepted replacement for the fixed
+`KEEP iff delta > 0` semantics. Saturation positives remain negative after a
+small global shift.
+
+Case-by-case inspection found a concrete input bug. Original LoCoMo turns with
+images contain `blip_caption`, but v3 lifecycle SOURCE retained only dialogue
+text. Image-origin records have delta MAE `0.1608`, versus `0.1135` for
+text-only origins. The most severe false negatives are grounded visual Cues
+such as `stuffed animal`, `toy iron man`, `white board`, `plate of cupcakes`,
+and `bookmark`; their predicted factor scores collapse almost to zero.
+
+The source-complete v4 implementation now:
+
+- preserves exact-turn `blip_caption` as source evidence and a separate model
+  context item;
+- exposes deterministic Tag+Content exact-duplicate structure;
+- optionally balances training by operation, state variant, and label;
+- reuses old paired judgments only when the full public payload hash is
+  identical, allowing only caption-affected pairs to be re-judged.
+
+Expected changed pairs are 643 for training and 298 for `conv-42`. V4 data,
+embeddings, training, and cross-conversation results are not yet complete.
+
 ## Settled experimental progression
 
 The next experiments must proceed in the following order:
 
-1. Complete paired-v3 re-judging for training and development, retrain WRITE,
-   then repeat cross-conversation evaluation. Use `conv-42` as the current
-   development conversation, not as the untouched final test, because it has
-   already been used during earlier MRAgent development. The training
-   conversations are `conv-26` and `conv-41`. Evaluation must use the same
-   paired label policy, lifecycle definition, DeepSeek Judge, OpenRouter
+1. Complete selective source-complete v4 re-judging, retrain WRITE, then repeat
+   cross-conversation evaluation. Use `conv-42` as the current development
+   conversation, not as the untouched final test, because it has already been
+   used during earlier MRAgent development. The training conversations are
+   `conv-26` and `conv-41`. Evaluation must use the same paired label policy,
+   lifecycle definition, DeepSeek Judge, OpenRouter
    `openai/text-embedding-3-large`, `neighbor_k=8`, and a pure `test` bundle.
 2. If WRITE behavior remains acceptable across conversations, construct
    RETRIEVE supervision with the identical signed delta, binary action rule,
@@ -380,14 +425,16 @@ Implemented/current:
   positive recall, and decision regret.
 - paired v3 WRITE re-judging with source-only grounding, duplicate invariants,
   content fingerprints, resumable pair-level validation, and provenance fields.
+- source-complete v4 construction, exact payload-hash judgment reuse,
+  Tag+Content exact-duplicate structure, and optional state-aware weighting.
 
 Not yet complete:
 
 - constructing RETRIEVE supervision under the same delta/factor schema;
 - mixing WRITE and RETRIEVE records in one joint training dataset;
 - validating that the shared model works across the full lifecycle;
-- completing the v3 DeepSeek re-judging, local encoding, retraining, and the
-  corrected `conv-42` cross-conversation WRITE run;
+- completing selective v4 image-pair re-judging, fresh encoding, retraining,
+  and source-complete `conv-42` evaluation;
 - untouched-conversation and cross-dataset generalization evaluation;
 - paper ablations against pure cosine, WRITE-only, RETRIEVE-only, no-state,
   no-pair-loss, and no-structural-feature baselines.

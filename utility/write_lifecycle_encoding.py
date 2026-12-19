@@ -14,25 +14,31 @@ from typing import Iterable, Mapping, Sequence
 import numpy as np
 import torch
 
-from utility.write_lifecycle_data import FACTOR_NAMES, SCHEMA_VERSION
+from utility.write_lifecycle_data import (
+    CUE_RELATION_STATES,
+    FACTOR_NAMES,
+    LEGACY_SCHEMA_VERSIONS,
+    SCHEMA_VERSION,
+    TAG_CONTENT_RELATION_STATES,
+    cue_relation_state,
+    cue_relation_state_from_features,
+    tag_content_relation_state,
+)
 
 
-ENCODING_SCHEMA_VERSION = "write-lifecycle-indexed-embeddings-v3"
+ENCODING_SCHEMA_VERSION = "write-lifecycle-indexed-embeddings-v4"
 OPERATION_IDS = {"WRITE_CUE": 0, "WRITE_TAG_CONTENT": 1}
 OPERATION_NAMES = {value: key for key, value in OPERATION_IDS.items()}
 DATE_RE = re.compile(r"(\d{4})[-/](\d{2})[-/](\d{2})")
 STRUCTURAL_FEATURE_NAMES = (
-    "cue_exact_exists",
-    "cue_degree_scaled",
-    "cue_tag_count_scaled",
-    "cue_content_count_scaled",
-    "cue_tag_exact_exists",
-    "cue_tag_edge_count_scaled",
-    "cue_tag_content_max_similarity",
-    "tag_content_exact_exists",
-    "full_memory_count_scaled",
-    "visible_memory_count_scaled",
-    "accepted_cue_count_scaled",
+    "cue_relation_cue_absent",
+    "cue_relation_tag_absent",
+    "cue_relation_new_content",
+    "cue_relation_exact",
+    "tag_relation_tag_absent",
+    "tag_relation_new_content",
+    "tag_relation_exact",
+    "same_relation_content_max_similarity",
 )
 
 
@@ -118,91 +124,72 @@ def temporal_features(event_time: object, reference_time: object) -> list[float]
     return [*absolute, *relative]
 
 
-def scaled_count(value: object) -> float:
-    return min(1.0, math.log1p(max(0.0, float(value or 0))) / 8.0)
-
-
-def aggregate_graph_features(values: Sequence[Mapping]) -> dict:
-    if not values:
-        return {}
-    count_fields = (
-        "cue_degree", "cue_tag_count", "cue_content_count", "cue_tag_edge_count"
-    )
-    result = {
-        "cue_exact_exists": any(value.get("cue_exact_exists") for value in values),
-        "cue_tag_exact_exists": any(
-            value.get("cue_tag_exact_exists") for value in values
-        ),
-        "cue_tag_content_max_similarity": max(
-            float(value.get("cue_tag_content_max_similarity") or 0.0)
-            for value in values
-        ),
-    }
-    for field in count_fields:
-        result[field] = sum(float(value.get(field) or 0.0) for value in values) / len(values)
-    return result
-
-
-def structural_vector(
-    graph: Mapping,
-    state_summary: Mapping,
-    accepted_cue_count: int,
-) -> list[float]:
-    return [
-        float(bool(graph.get("cue_exact_exists"))),
-        scaled_count(graph.get("cue_degree")),
-        scaled_count(graph.get("cue_tag_count")),
-        scaled_count(graph.get("cue_content_count")),
-        float(bool(graph.get("cue_tag_exact_exists"))),
-        scaled_count(graph.get("cue_tag_edge_count")),
-        float(graph.get("cue_tag_content_max_similarity") or 0.0),
-        float(bool(graph.get("tag_content_exact_exists"))),
-        scaled_count(state_summary.get("full_memory_count")),
-        scaled_count(state_summary.get("visible_relevant_count")),
-        scaled_count(accepted_cue_count),
-    ]
+def structural_vector(operation_name: str, relation_state: str) -> list[float]:
+    """Encode topology only; semantic relation similarity is filled later."""
+    cue = [0.0] * len(CUE_RELATION_STATES)
+    tag = [0.0] * len(TAG_CONTENT_RELATION_STATES)
+    if operation_name == "WRITE_CUE":
+        if relation_state not in CUE_RELATION_STATES:
+            raise ValueError(f"invalid Cue relation state {relation_state!r}")
+        cue[CUE_RELATION_STATES.index(relation_state)] = 1.0
+    else:
+        if relation_state not in TAG_CONTENT_RELATION_STATES:
+            raise ValueError(f"invalid Tag+Content relation state {relation_state!r}")
+        tag[TAG_CONTENT_RELATION_STATES.index(relation_state)] = 1.0
+    return [*cue, *tag, 0.0]
 
 
 def structured_text_record(row: Mapping) -> dict:
     operation_name = row.get("operation")
     if operation_name not in OPERATION_IDS:
         raise ValueError(f"unsupported operation {operation_name!r}")
-    if row.get("schema_version") != SCHEMA_VERSION:
+    if row.get("schema_version") not in {SCHEMA_VERSION, *LEGACY_SCHEMA_VERSIONS}:
         raise ValueError(
             f"{row.get('case_id')} has schema {row.get('schema_version')!r}; "
             f"expected {SCHEMA_VERSION!r}"
         )
     candidate = row.get("candidate") or {}
     current_time = candidate.get("conversation_time")
+    state_items = row.get("memory_state") or []
     if operation_name == "WRITE_CUE":
         query_texts = [clean_text(candidate.get("cue"))]
         support_texts = [
             clean_text(candidate.get("tag")),
             clean_text(candidate.get("content")),
         ]
-        graph_features = candidate.get("graph_features") or {}
-        accepted_cue_count = 1
+        relation_state = candidate.get("relation_state")
+        relation_contents = candidate.get("relation_content_candidates")
+        if relation_state not in CUE_RELATION_STATES:
+            graph_features = candidate.get("graph_features") or {}
+            if graph_features:
+                relation_state = cue_relation_state_from_features(graph_features)
+            else:
+                relation_state, relation_contents = cue_relation_state(
+                    candidate.get("cue"), candidate.get("tag"),
+                    candidate.get("content"), state_items,
+                )
     else:
         query_texts = [
             clean_text(candidate.get("tag")),
             clean_text(candidate.get("content")),
         ]
-        support_texts = [
-            clean_text(value) for value in candidate.get("accepted_cues") or []
-        ]
-        graph_features = aggregate_graph_features(
-            candidate.get("accepted_cue_graph_features") or []
-        )
-        graph_features["tag_content_exact_exists"] = bool(
-            candidate.get("tag_content_exact_exists")
-        )
-        accepted_cue_count = len(support_texts)
+        # Tag+Content is an independent atomic decision. Cue decisions are not
+        # routed as support and cannot become an upstream prediction shortcut.
+        support_texts = []
+        relation_state = candidate.get("relation_state")
+        relation_contents = candidate.get("relation_content_candidates")
+        if relation_state not in TAG_CONTENT_RELATION_STATES:
+            relation_state, relation_contents = tag_content_relation_state(
+                candidate.get("tag"), candidate.get("content"), state_items
+            )
+    relation_contents = [
+        clean_text(value) for value in relation_contents or [] if clean_text(value)
+    ]
     query_texts = [text for text in query_texts if text]
     support_texts = [text for text in support_texts if text]
     if not query_texts:
         raise ValueError(f"{row.get('case_id')} has an empty routed query")
 
-    state_items = row.get("memory_state") or []
     state_texts = [memory_item_text(item) for item in state_items]
     if any(not text for text in state_texts):
         raise ValueError(f"{row.get('case_id')} has an empty memory item")
@@ -218,10 +205,9 @@ def structured_text_record(row: Mapping) -> dict:
                 if not text:
                     continue
                 stats = by_cue.setdefault(text.casefold(), {
-                    "text": text, "occurrence_count": 0, "tag_match_count": 0,
+                    "text": text, "same_tag": False,
                 })
-                stats["occurrence_count"] += 1
-                stats["tag_match_count"] += int(tag_match)
+                stats["same_tag"] = stats["same_tag"] or tag_match
         neighbor_candidates = list(by_cue.values())
     factor_scores = row.get("factor_scores") or {}
     if set(factor_scores) != set(FACTOR_NAMES):
@@ -260,8 +246,10 @@ def structured_text_record(row: Mapping) -> dict:
         "support_times": [current_features] * len(support_texts),
         "state_times": state_times,
         "context_times": [current_features] * len(context_texts),
+        "relation_query_text": clean_text(candidate.get("content")),
+        "relation_content_candidates": relation_contents,
         "structural_features": structural_vector(
-            graph_features, row.get("state_summary") or {}, accepted_cue_count
+            operation_name, str(relation_state)
         ),
         "factor_targets": factors,
         "delta_target": delta,
@@ -307,6 +295,13 @@ def collect_unique_texts(records: Sequence[Mapping]) -> list[str]:
                 if text not in seen:
                     seen.add(text)
                     result.append(text)
+        for text in [
+            record["relation_query_text"],
+            *record["relation_content_candidates"],
+        ]:
+            if text and text not in seen:
+                seen.add(text)
+                result.append(text)
         for neighbor in record["neighbor_candidates"]:
             text = neighbor["text"]
             if text not in seen:
@@ -343,14 +338,17 @@ def compact_structured_record(
             intern(text) for text in record[f"{prefix}_texts"]
         ]
         item[f"{prefix}_times"] = record[f"{prefix}_times"]
+    item["_relation_query_index"] = intern(record["relation_query_text"])
+    item["_relation_content_indices"] = [
+        intern(value) for value in record["relation_content_candidates"]
+    ]
 
     query_casefold = record["query_texts"][0].casefold()
     item["_neighbor_candidates"] = [
         (
             intern(neighbor["text"]),
             float(neighbor["text"].casefold() == query_casefold),
-            int(neighbor["occurrence_count"]),
-            int(neighbor["tag_match_count"]),
+            int(bool(neighbor["same_tag"])),
         )
         for neighbor in record["neighbor_candidates"]
     ]
@@ -362,6 +360,12 @@ def finalize_compact_records(
 ) -> list[dict]:
     """Rank deferred Cue neighbors after the shared embedding matrix exists."""
     for item in records:
+        relation_query = embeddings[item.pop("_relation_query_index")]
+        relation_indices = item.pop("_relation_content_indices")
+        item["structural_features"][-1] = max(
+            (float(relation_query @ embeddings[index]) for index in relation_indices),
+            default=0.0,
+        )
         candidates = item.pop("_neighbor_candidates")
         if item["operation_name"] != "WRITE_CUE":
             item["neighbor_indices"] = []
@@ -369,8 +373,8 @@ def finalize_compact_records(
             continue
         query_vector = embeddings[item["query_indices"][0]]
         ranked = [
-            (float(query_vector @ embeddings[index]), index, exact, occurrence, tag_match)
-            for index, exact, occurrence, tag_match in candidates
+            (float(query_vector @ embeddings[index]), index, exact, same_tag)
+            for index, exact, same_tag in candidates
         ]
         ranked.sort(key=lambda value: (value[0], texts[value[1]]), reverse=True)
         ranked = ranked[:neighbor_k]
@@ -379,9 +383,9 @@ def finalize_compact_records(
             [
                 value[0],
                 value[2],
-                scaled_count(value[3]),
-                scaled_count(value[4]),
-                float(value[4] > 0),
+                value[3],
+                0.0,
+                0.0,
                 1.0,
             ]
             for value in ranked
@@ -409,6 +413,14 @@ def _index_record(
             text_to_index[text] for text in record[f"{prefix}_texts"]
         ]
         item[f"{prefix}_times"] = record[f"{prefix}_times"]
+    relation_query = embeddings[text_to_index[record["relation_query_text"]]]
+    relation_indices = [
+        text_to_index[value] for value in record["relation_content_candidates"]
+    ]
+    item["structural_features"][-1] = max(
+        (float(relation_query @ embeddings[index]) for index in relation_indices),
+        default=0.0,
+    )
     if record["operation_name"] == "WRITE_CUE":
         query_index = item["query_indices"][0]
         query_vector = embeddings[query_index]
@@ -424,9 +436,9 @@ def _index_record(
             [
                 value[0],
                 float(value[2]["text"].casefold() == record["query_texts"][0].casefold()),
-                scaled_count(value[2]["occurrence_count"]),
-                scaled_count(value[2]["tag_match_count"]),
-                float(value[2]["tag_match_count"] > 0),
+                float(bool(value[2]["same_tag"])),
+                0.0,
+                0.0,
                 1.0,
             ]
             for value in ranked

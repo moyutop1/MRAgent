@@ -1,9 +1,9 @@
 """Build and validate operation-level WRITE lifecycle examples.
 
 This module intentionally does not reuse ``write_decision_data.py``.  The old
-builder consumes already-labelled whole-WRITE decisions.  Here, a judge first
-scores every proposed Cue link, then scores the atomic Tag+Content proposal
-conditioned on the accepted Cue links.
+builder consumes already-labelled whole-WRITE decisions.  Here, a judge scores
+every proposed Cue link and the atomic Tag+Content proposal as independent
+candidate operations against the same pre-commit state.
 """
 
 from __future__ import annotations
@@ -18,7 +18,19 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 
-SCHEMA_VERSION = "write-lifecycle-v2"
+SCHEMA_VERSION = "write-lifecycle-v3"
+LEGACY_SCHEMA_VERSIONS = {"write-lifecycle-v2"}
+CUE_RELATION_STATES = (
+    "CUE_ABSENT",
+    "CUE_PRESENT_TAG_ABSENT",
+    "CUE_TAG_PRESENT_NEW_CONTENT",
+    "EXACT_CUE_TAG_CONTENT",
+)
+TAG_CONTENT_RELATION_STATES = (
+    "TAG_ABSENT",
+    "TAG_PRESENT_NEW_CONTENT",
+    "EXACT_TAG_CONTENT",
+)
 FACTOR_NAMES = (
     "grounding",
     "context_alignment",
@@ -301,6 +313,80 @@ def item_cues(item: Mapping) -> list[str]:
     return list(item.get("cue_candidates") or item.get("cues") or [])
 
 
+def cue_relation_state(
+    cue: object,
+    tag: object,
+    content: object,
+    full_state: Sequence[Mapping],
+) -> tuple[str, list[str]]:
+    """Return exact Cue--Tag--Content topology and same-relation contents."""
+    cue_key = normalized_text(cue)
+    tag_key = normalized_text(tag)
+    content_key = normalized_text(content)
+    matching_cue = [
+        item for item in full_state
+        if cue_key in {normalized_text(value) for value in item_cues(item)}
+    ]
+    if not matching_cue:
+        return "CUE_ABSENT", []
+    matching_tag = [
+        item for item in matching_cue
+        if normalized_text(item.get("tag")) == tag_key
+    ]
+    if not matching_tag:
+        return "CUE_PRESENT_TAG_ABSENT", []
+    relation_contents = list(dict.fromkeys(
+        " ".join(str(item.get("content") or "").split())
+        for item in matching_tag
+        if str(item.get("content") or "").strip()
+    ))
+    if any(normalized_text(value) == content_key for value in relation_contents):
+        return "EXACT_CUE_TAG_CONTENT", relation_contents
+    return "CUE_TAG_PRESENT_NEW_CONTENT", relation_contents
+
+
+def tag_content_relation_state(
+    tag: object,
+    content: object,
+    full_state: Sequence[Mapping],
+) -> tuple[str, list[str]]:
+    """Return exact Tag--Content topology independently of Cue decisions."""
+    tag_key = normalized_text(tag)
+    content_key = normalized_text(content)
+    matching_tag = [
+        item for item in full_state
+        if normalized_text(item.get("tag")) == tag_key
+    ]
+    if not matching_tag:
+        return "TAG_ABSENT", []
+    relation_contents = list(dict.fromkeys(
+        " ".join(str(item.get("content") or "").split())
+        for item in matching_tag
+        if str(item.get("content") or "").strip()
+    ))
+    if any(normalized_text(value) == content_key for value in relation_contents):
+        return "EXACT_TAG_CONTENT", relation_contents
+    return "TAG_PRESENT_NEW_CONTENT", relation_contents
+
+
+def cue_relation_state_from_features(features: Mapping) -> str:
+    """Read v3 atomic state or deterministically migrate legacy graph facts."""
+    state = str(features.get("relation_state") or "")
+    if state in CUE_RELATION_STATES:
+        return state
+    cue_exists = bool(
+        features.get("cue_exact_exists")
+        or features.get("cue_tag_exact_exists")
+    )
+    if not cue_exists:
+        return "CUE_ABSENT"
+    if not features.get("cue_tag_exact_exists"):
+        return "CUE_PRESENT_TAG_ABSENT"
+    if float(features.get("cue_tag_content_max_similarity") or 0.0) >= 0.999999:
+        return "EXACT_CUE_TAG_CONTENT"
+    return "CUE_TAG_PRESENT_NEW_CONTENT"
+
+
 def cue_graph_features(candidate: Mapping, full_state: Sequence[Mapping]) -> list[dict]:
     """Exact pre-commit graph facts for each proposed Cue.
 
@@ -308,36 +394,18 @@ def cue_graph_features(candidate: Mapping, full_state: Sequence[Mapping]) -> lis
     configured embedding model.  Exact existence and Cue+Tag relations must not
     depend on an approximate embedding lookup.
     """
-    candidate_tag = normalized_text(candidate.get("tag"))
-    candidate_content_tokens = tokens(candidate.get("content"))
     features = []
     for cue in candidate.get("cue_candidates") or candidate.get("cues") or []:
-        cue_key = normalized_text(cue)
-        matching = [
-            item for item in full_state
-            if cue_key in {normalized_text(value) for value in item_cues(item)}
-        ]
-        matching_tag = [
-            item for item in matching
-            if normalized_text(item.get("tag")) == candidate_tag
-        ]
-        tag_contents = [tokens(item.get("content")) for item in matching_tag]
-        max_similarity = max(
-            (_jaccard(candidate_content_tokens, value) for value in tag_contents),
-            default=0.0,
+        relation_state, relation_contents = cue_relation_state(
+            cue,
+            candidate.get("tag"),
+            candidate.get("content"),
+            full_state,
         )
         features.append({
             "cue": cue,
-            "cue_exact_exists": bool(matching),
-            "cue_degree": len({
-                (normalized_text(item.get("tag")), normalized_text(item.get("content")))
-                for item in matching
-            }),
-            "cue_tag_count": len({normalized_text(item.get("tag")) for item in matching}),
-            "cue_content_count": len({normalized_text(item.get("content")) for item in matching}),
-            "cue_tag_exact_exists": bool(matching_tag),
-            "cue_tag_edge_count": len(matching_tag),
-            "cue_tag_content_max_similarity": round(max_similarity, 6),
+            "relation_state": relation_state,
+            "relation_content_candidates": relation_contents,
         })
     return features
 
@@ -475,6 +543,10 @@ def make_group(
     full_state: Sequence[Mapping] | None = None,
 ) -> dict:
     group_id = f"{event['memory_id']}:STATE:{variant}"
+    graph_state = list(full_state or [])
+    tag_relation_state, tag_relation_contents = tag_content_relation_state(
+        event.get("tag"), event.get("content"), graph_state
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "group_id": group_id,
@@ -493,8 +565,10 @@ def make_group(
             "tag": event["tag"],
             "content": event["content"],
             "cue_graph_features": cue_graph_features(
-                event, list(full_state or [])
+                event, graph_state
             ),
+            "tag_content_relation_state": tag_relation_state,
+            "tag_content_relation_candidates": tag_relation_contents,
         },
         "memory_state": list(state),
         "state_summary": {
@@ -581,18 +655,17 @@ The proposal was produced from SOURCE but has not yet been committed. Never use
 future conversations. The supplied MEMORY_STATE is the candidate-relevant view
 of the set immediately before this proposal.
 
-Each proposed Cue includes exact pre-commit graph features. In particular,
-cue_exact_exists and cue_tag_exact_exists are exact graph lookups, while counts
-describe the existing Cue neighborhood. Use these fields when judging whether
-adding another Cue relation has genuine marginal value. Do not treat a familiar
-or person-name Cue as useful merely because it is semantically salient.
+Each proposed Cue includes one exact pre-commit atomic relation state. Use that
+state when judging whether adding this complete Cue -> (Tag, Content) relation
+has genuine marginal value. Do not use graph degree or edge counts as utility
+proxies.
 
 Evaluate in this exact order:
 1. For every proposed Cue, decide the utility of adding the Cue ->
    (Tag, Content) relation. A Cue is a retrieval key, not a summary.
-2. Accept Cue indices whose signed delta_utility is strictly greater than 0.
-3. Evaluate Tag+Content as one atomic proposal, conditioned on only those
-   accepted Cues. Tag is the relation label and Content is the rewritten event.
+2. Evaluate Tag+Content as a separate atomic proposal. Its decision is
+   independent of how many Cue proposals are accepted or rejected. Tag is the
+   relation label and Content is the rewritten event.
 
 Use the same seven factors for both operation types. Every factor is a
 higher-is-better score in [0, 1], rounded to two decimals:
@@ -756,23 +829,19 @@ def expand_judged_groups(
         cue_graph = group["proposal"].get("cue_graph_features") or []
         if len(cue_graph) != len(cues):
             raise ValueError(f"{group['group_id']} cue graph features are misaligned")
-        accepted_cues = [
-            cues[item["cue_index"]]
-            for item in judgment["cue_decisions"]
-            if item["delta_utility"] > 0
-        ]
-        accepted_indices = [
-            item["cue_index"]
-            for item in judgment["cue_decisions"]
-            if item["delta_utility"] > 0
-        ]
-        proposal_tag = normalized_text(group["proposal"].get("tag"))
-        proposal_content = normalized_text(group["proposal"].get("content"))
-        tag_content_exact_exists = any(
-            normalized_text(memory.get("tag")) == proposal_tag
-            and normalized_text(memory.get("content")) == proposal_content
-            for memory in group.get("memory_state") or []
+        tag_relation_state = group["proposal"].get(
+            "tag_content_relation_state"
         )
+        tag_relation_contents = group["proposal"].get(
+            "tag_content_relation_candidates"
+        )
+        if tag_relation_state not in TAG_CONTENT_RELATION_STATES:
+            tag_relation_state, tag_relation_contents = tag_content_relation_state(
+                group["proposal"].get("tag"),
+                group["proposal"].get("content"),
+                group.get("memory_state") or [],
+            )
+        tag_relation_contents = list(tag_relation_contents or [])
         base_memory_id = group["proposal"]["memory_id"]
         pair_role = "natural" if group["state_variant"] == "natural" else "counterfactual"
         common = {
@@ -809,7 +878,12 @@ def expand_judged_groups(
                     "conversation_time": group["proposal"].get(
                         "conversation_time"
                     ),
-                    "graph_features": cue_graph[index],
+                    "relation_state": cue_relation_state_from_features(
+                        cue_graph[index]
+                    ),
+                    "relation_content_candidates": list(
+                        cue_graph[index].get("relation_content_candidates") or []
+                    ),
                 },
                 "factor_scores": item["scores"],
                 "factor_vector": [item["scores"][name] for name in FACTOR_NAMES],
@@ -824,15 +898,12 @@ def expand_judged_groups(
             "pair_id": f"{base_memory_id}:WRITE_TAG_CONTENT",
             "operation": "WRITE_TAG_CONTENT",
             "candidate": {
-                "accepted_cues": accepted_cues,
                 "tag": group["proposal"]["tag"],
                 "content": group["proposal"]["content"],
                 "origin": group["proposal"]["origin"],
                 "conversation_time": group["proposal"].get("conversation_time"),
-                "accepted_cue_graph_features": [
-                    cue_graph[index] for index in accepted_indices
-                ],
-                "tag_content_exact_exists": tag_content_exact_exists,
+                "relation_state": tag_relation_state,
+                "relation_content_candidates": tag_relation_contents,
             },
             "factor_scores": item["scores"],
             "factor_vector": [item["scores"][name] for name in FACTOR_NAMES],

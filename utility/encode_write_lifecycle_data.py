@@ -62,22 +62,28 @@ def embed_missing(
     all_texts: list[str], cache_path: Path, batch_size: int,
     retries: int, provider: str, model: str, cache_every: int,
 ) -> np.ndarray:
-    cached_texts, vectors = load_cache(cache_path, provider, model)
-    if cached_texts != all_texts[:len(cached_texts)]:
-        raise ValueError(
-            "embedding cache is not a prefix of the current text inventory; "
-            "use a new --cache path"
-        )
-    if len(cached_texts) == len(all_texts):
+    cached_texts, cached_vectors = load_cache(cache_path, provider, model)
+    if len(cached_texts) != len(set(cached_texts)):
+        raise ValueError("embedding cache contains duplicate texts")
+    cached_by_text = dict(zip(cached_texts, cached_vectors))
+    vectors = [cached_by_text.get(text) for text in all_texts]
+    missing_indices = [
+        index for index, vector in enumerate(vectors) if vector is None
+    ]
+    reused = len(all_texts) - len(missing_indices)
+    if not missing_indices:
         print(f"embedding cache complete: {len(all_texts)} texts")
         return np.stack(vectors).astype(np.float32)
+    if reused:
+        print(f"embedding cache reused by text: {reused}/{len(all_texts)}")
 
     # Import only after environment variables have been read by the process.
     from llm.rag_utils import get_embeddings
 
     batches_since_cache = 0
-    for start in range(len(cached_texts), len(all_texts), batch_size):
-        batch = all_texts[start:start + batch_size]
+    for start in range(0, len(missing_indices), batch_size):
+        batch_indices = missing_indices[start:start + batch_size]
+        batch = [all_texts[index] for index in batch_indices]
         last_error = None
         for attempt in range(retries + 1):
             try:
@@ -86,16 +92,25 @@ def embed_missing(
                     raise ValueError(
                         f"provider returned shape {encoded.shape} for {len(batch)} texts"
                     )
-                vectors.extend(encoded)
-                cached_texts.extend(batch)
+                for index, vector in zip(batch_indices, encoded):
+                    vectors[index] = vector
                 batches_since_cache += 1
                 if (
                     batches_since_cache >= cache_every
-                    or len(cached_texts) == len(all_texts)
+                    or start + len(batch_indices) == len(missing_indices)
                 ):
-                    save_cache(cache_path, provider, model, cached_texts, vectors)
+                    completed = [
+                        (text, vector) for text, vector in zip(all_texts, vectors)
+                        if vector is not None
+                    ]
+                    save_cache(
+                        cache_path, provider, model,
+                        [value[0] for value in completed],
+                        [value[1] for value in completed],
+                    )
                     batches_since_cache = 0
-                print(f"embedded={len(cached_texts)}/{len(all_texts)}")
+                completed_count = sum(vector is not None for vector in vectors)
+                print(f"embedded={completed_count}/{len(all_texts)}")
                 break
             except Exception as exc:
                 last_error = exc
@@ -103,9 +118,18 @@ def embed_missing(
                     time.sleep(min(2**attempt, 8))
         else:
             if batches_since_cache:
-                save_cache(cache_path, provider, model, cached_texts, vectors)
+                completed = [
+                    (text, vector) for text, vector in zip(all_texts, vectors)
+                    if vector is not None
+                ]
+                save_cache(
+                    cache_path, provider, model,
+                    [value[0] for value in completed],
+                    [value[1] for value in completed],
+                )
             raise RuntimeError(
-                f"embedding batch starting at {start} failed after {retries + 1} "
+                f"embedding missing batch starting at {start} failed after "
+                f"{retries + 1} "
                 f"attempts: {type(last_error).__name__}: {last_error}"
             )
     return np.stack(vectors).astype(np.float32)

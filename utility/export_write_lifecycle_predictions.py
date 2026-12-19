@@ -35,6 +35,11 @@ def validate_compatibility(bundle: dict, checkpoint: dict) -> None:
         raise ValueError("checkpoint and data use different factor names/order")
     if dict(checkpoint.get("operation_ids") or {}) != dict(bundle["operation_ids"]):
         raise ValueError("checkpoint and data use different operation ids")
+    checkpoint_structural = checkpoint.get("structural_feature_names")
+    if checkpoint_structural is not None and list(checkpoint_structural) != list(
+        bundle.get("structural_feature_names") or []
+    ):
+        raise ValueError("checkpoint and data use different structural features")
     for field in ("embedding_provider", "embedding_model"):
         if checkpoint.get(field) != bundle.get(field):
             raise ValueError(

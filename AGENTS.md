@@ -52,3 +52,14 @@ Working cross-conversation acceptance targets are balanced accuracy at least
 `delta_utility >= 0.30` at least `0.95`, and no severe collapse in an operation
 or state variant. These are engineering gates, not published generalization
 claims; show the complete metrics to the user before starting stage 2.
+
+## Current WRITE atomic-operation semantics
+
+- `WRITE_CUE` and `WRITE_TAG_CONTENT` are independent candidate operations
+  against the same pre-commit memory state. Tag+Content must not consume Cue
+  acceptance outcomes, counts, or ratios.
+- Graph topology is represented categorically, not by degree/edge/count
+  proxies. Cue uses four states from absent Cue through exact full relation;
+  Tag+Content uses three states from absent Tag through exact atomic duplicate.
+- Same-relation Content embedding similarity remains continuous evidence for
+  semantic redundancy. It does not define a new KEEP threshold.

@@ -1,6 +1,6 @@
 # MRAgent full-lifecycle memory utility project context
 
-Last updated: 2026-12-17
+Last updated: 2026-12-19
 
 This file is the project-scoped long-term context for future Codex sessions.
 It records settled research decisions, the current experiment setup, known
@@ -46,17 +46,21 @@ arXiv:2606.06036.
   pre-rewrite input is unnecessary for the current WRITE definition.
 - `WRITE_CUE`: judge each proposed Cue separately.
 - `WRITE_TAG_CONTENT`: judge Tag+Content as one indivisible atomic proposal,
-  conditioned on the accepted Cues.
+  independently of Cue acceptance outcomes, counts, or ratios.
 - Cue, Tag, and Content must not be judged as three independent atoms.
 - The operation is an explicit structured routing input. There is no operation
   text embedding and no learned `operation_embedding` parameter.
 - Semantic embeddings are model inputs and state-query tools, not the final
   utility rule. The learned evaluator makes the decision using the candidate
   and memory-set state.
-- Cue decisions need explicit evidence for "does this Cue already exist?" and
-  "does the same Cue+Tag already exist?".
-- Cue input therefore includes exact graph features and embedding-based Top-K
-  similar Cue neighbors. Current default: `neighbor_k=8`.
+- Exact graph topology is categorical rather than count-based. Cue uses
+  `CUE_ABSENT`, `CUE_PRESENT_TAG_ABSENT`,
+  `CUE_TAG_PRESENT_NEW_CONTENT`, and `EXACT_CUE_TAG_CONTENT`. Tag+Content uses
+  `TAG_ABSENT`, `TAG_PRESENT_NEW_CONTENT`, and `EXACT_TAG_CONTENT`.
+- Degree, edge-count, Cue/Tag/Content-count, and accepted-Cue-count features are
+  excluded. Same-relation Content embedding similarity remains continuous
+  semantic evidence. Cue also retains embedding-based Top-K similar neighbors;
+  current default is `neighbor_k=8`.
 - `SUPERSEDE` and `MERGE` are intentionally unsupported for now. When old and
   new information conflict, the current policy treats the new information as
   authoritative.
@@ -341,15 +345,40 @@ The source-complete v4 implementation now:
 - reuses old paired judgments only when the full public payload hash is
   identical, allowing only caption-affected pairs to be re-judged.
 
-Expected changed pairs are 643 for training and 298 for `conv-42`. V4 data,
-embeddings, training, and cross-conversation results are not yet complete.
+V4 was completed on 2026-12-19. The epoch-16 model reached training BA
+`0.9862` and delta MAE `0.0472`. On `conv-42` it reached accuracy `0.8957`, BA
+`0.8794`, delta MAE `0.1047`, critical-positive recall `0.9511`, and decision
+regret `0.0157`. Image-source delta MAE improved from v3's `0.1608` to
+`0.1084`, confirming that source completion worked.
+
+The remaining failure is specifically `cue_tag_saturation`: training recall is
+`0.9877` (80/81), while `conv-42` recall is `0.0256` (1/39). Cue saturation
+transfers at 0/29 and Tag+Content at 1/10. The training history rises from
+`0.0741` saturation recall at epoch 1 to `0.9877` by epoch 14, while structurally
+similar development cases remain negative. This is semantic memorization, not
+failure to fit or insufficient rare-cell weight.
+
+The source-complete atomic v5 representation therefore:
+
+- removes accepted-Cue inputs from Tag+Content routing;
+- removes degree, edge, and other graph-count proxies;
+- replaces them with exact categorical relation states for Cue and Tag+Content;
+- computes maximum same-relation Content similarity from the configured
+  embedding model;
+- supports a strict development bundle during training and saves an independent
+  `.best_development.pt`, prioritizing gate-passing and weakest mixed-state BA.
+
+Existing v4 finalized train/evaluation JSONL files were migrated in place to
+the v3 finalized-row schema without changing factor targets, signed deltas,
+labels, splits, or weights. Their original paired-v3 Judge provenance is
+retained. Future annotations use the independent atomic paired-v4 policy.
 
 ## Settled experimental progression
 
 The next experiments must proceed in the following order:
 
-1. Complete selective source-complete v4 re-judging, retrain WRITE, then repeat
-   cross-conversation evaluation. Use `conv-42` as the current development
+1. Re-encode and retrain the atomic-relation v5 WRITE representation, then
+   repeat cross-conversation evaluation. Use `conv-42` as the current development
    conversation, not as the untouched final test, because it has already been
    used during earlier MRAgent development. The training conversations are
    `conv-26` and `conv-41`. Evaluation must use the same paired label policy,
@@ -427,14 +456,16 @@ Implemented/current:
   content fingerprints, resumable pair-level validation, and provenance fields.
 - source-complete v4 construction, exact payload-hash judgment reuse,
   Tag+Content exact-duplicate structure, and optional state-aware weighting.
+- independent atomic v5 WRITE feature schema, in-place finalized-JSONL
+  migration, count-free relation topology, keyed embedding-cache reuse, and
+  optional strict development evaluation/checkpointing during training.
 
 Not yet complete:
 
 - constructing RETRIEVE supervision under the same delta/factor schema;
 - mixing WRITE and RETRIEVE records in one joint training dataset;
 - validating that the shared model works across the full lifecycle;
-- completing selective v4 image-pair re-judging, fresh encoding, retraining,
-  and source-complete `conv-42` evaluation;
+- encoding, retraining, and evaluating the atomic-relation v5 WRITE run;
 - untouched-conversation and cross-dataset generalization evaluation;
 - paper ablations against pure cosine, WRITE-only, RETRIEVE-only, no-state,
   no-pair-loss, and no-structural-feature baselines.

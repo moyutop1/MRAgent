@@ -18,22 +18,24 @@ if __package__ in (None, ""):
 
 from utility.build_write_lifecycle_data import make_client, parse_json_object
 from utility.write_lifecycle_data import (
+    CUE_RELATION_STATES,
     FACTOR_NAMES,
+    cue_relation_state_from_features,
     normalized_text,
     read_jsonl,
     validate_judgment,
 )
 
 
-JUDGE_POLICY_VERSION = "write-lifecycle-paired-judge-v3"
+JUDGE_POLICY_VERSION = "write-lifecycle-paired-judge-v4-independent-atomic"
 POLICY_INSTRUCTIONS = """You label operation-level signed marginal utility for
 one unchanged WRITE proposal under two different pre-commit memory-set states.
 Judge both states together so that state-dependent changes are deliberate.
 
 The operation semantics are fixed:
 - WRITE_CUE adds one Cue -> (Tag, Content) relation.
-- WRITE_TAG_CONTENT commits Tag+Content atomically, conditioned only on Cues
-  whose delta_utility is strictly positive in that same state.
+- WRITE_TAG_CONTENT commits Tag+Content atomically and is judged independently
+  of how many Cue proposals are accepted or rejected.
 - KEEP iff delta_utility > 0. DROP iff delta_utility <= 0.
 
 Mandatory invariants:
@@ -43,17 +45,16 @@ Mandatory invariants:
    two states.
 2. Grounded or semantically salient is not enough for KEEP. Positive utility
    requires genuine additional set quality after storage/retrieval cost.
-3. If cue_tag_exact_exists is true and cue_tag_content_max_similarity is 1.0,
-   that exact Cue -> (Tag, Content) relation already exists. Its Cue delta must
-   be <= 0, regardless of salience or low degree.
-4. If MEMORY_STATE already contains identical normalized Tag and Content, the
-   Tag+Content delta must be <= 0.
+3. If relation_state is EXACT_CUE_TAG_CONTENT, that exact Cue -> (Tag, Content)
+   relation already exists. Its Cue delta must be <= 0.
+4. If tag_content_relation_state is EXACT_TAG_CONTENT, the Tag+Content delta
+   must be <= 0.
 5. Words such as minimal, negligible, redundant, duplicate, already present,
    or adds no retrieval value imply delta <= 0. Do not encode them as +0.02 or
    +0.05 merely because the proposal is grounded.
-6. A generic person-name Cue with many existing edges is not automatically
-   useful. Keep it only when this new relation adds distinct retrieval access
-   not already supplied by accepted specific Cues; otherwise delta <= 0.
+6. A generic person-name Cue is not automatically useful. Keep it only when
+   this complete new relation adds distinct retrieval access; do not use graph
+   degree, edge counts, or other quantity proxies.
 7. An unsupported or invented Cue must have delta <= 0 in both states.
 8. State edits may change marginal_gain, non_redundancy, consistency,
    structural_coherence, cost_efficiency, and delta. They must not rewrite the
@@ -68,7 +69,7 @@ Calibration anchors:
 - A first, grounded, specific retrieval Cue absent from the graph can be
   positive when it adds useful access.
 - An exact duplicate Cue relation or exact duplicate Tag+Content is nonpositive.
-- A high-degree generic Cue described as adding little value is nonpositive.
+- A generic Cue described as adding little value is nonpositive.
 - A Cue invented by rewrite/keyword extraction but absent from SOURCE is
   nonpositive even if MEMORY_STATE contains a synthetic copy of it.
 """
@@ -98,12 +99,18 @@ def paired_public_payload(natural: Mapping, counterfactual: Mapping) -> dict:
         "states": {
             "natural": {
                 "cue_graph_features": natural_proposal.get("cue_graph_features") or [],
+                "tag_content_relation_state": natural_proposal.get(
+                    "tag_content_relation_state"
+                ),
                 "memory_state": _without_memory_ids(natural.get("memory_state") or []),
                 "state_summary": natural["state_summary"],
             },
             "counterfactual": {
                 "cue_graph_features": (
                     counter_proposal.get("cue_graph_features") or []
+                ),
+                "tag_content_relation_state": counter_proposal.get(
+                    "tag_content_relation_state"
                 ),
                 "memory_state": _without_memory_ids(
                     counterfactual.get("memory_state") or []
@@ -155,6 +162,8 @@ INPUT:
 
 def _contains_exact_tag_content(group: Mapping) -> bool:
     proposal = group["proposal"]
+    if proposal.get("tag_content_relation_state") == "EXACT_TAG_CONTENT":
+        return True
     tag = normalized_text(proposal.get("tag"))
     content = normalized_text(proposal.get("content"))
     return any(
@@ -237,11 +246,13 @@ def validate_paired_judgment(
         for index, (features, decision) in enumerate(zip(
             graph_features, result[role]["cue_decisions"]
         )):
-            exact_relation = (
-                bool(features.get("cue_tag_exact_exists"))
-                and float(features.get("cue_tag_content_max_similarity") or 0.0)
-                >= 0.999
-            )
+            relation_state = cue_relation_state_from_features(features)
+            if relation_state not in CUE_RELATION_STATES:
+                raise ValueError(
+                    f"{role} Cue {index} has invalid relation state "
+                    f"{relation_state!r}"
+                )
+            exact_relation = relation_state == "EXACT_CUE_TAG_CONTENT"
             if exact_relation and decision["delta_utility"] > 0:
                 raise ValueError(
                     f"{role} Cue {index} gives positive delta to an exact relation"

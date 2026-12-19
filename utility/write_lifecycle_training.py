@@ -18,6 +18,7 @@ class IndexedLifecycleDataset(Dataset):
     def __init__(self, bundle: dict):
         if bundle.get("schema_version") not in {
             ENCODING_SCHEMA_VERSION,
+            "write-lifecycle-indexed-embeddings-v3",
             "write-lifecycle-indexed-embeddings-v2",
             "write-lifecycle-indexed-embeddings-v1",
         }:

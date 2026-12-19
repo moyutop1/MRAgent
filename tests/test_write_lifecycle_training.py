@@ -9,6 +9,7 @@ try:
     from utility.evaluate_write_lifecycle_checkpoints import (
         validate_evaluation_scope,
     )
+    from utility.train_write_lifecycle import development_selection_key
     from utility.write_lifecycle_encoding import build_bundle
     from utility.write_lifecycle_model import LifecycleUtilityModel
     from utility.write_lifecycle_training import (
@@ -37,8 +38,10 @@ def finalized_row(case_id, operation, delta, sample_weight):
     }
     if operation == "WRITE_CUE":
         candidate["cue"] = "tea"
+        candidate["relation_state"] = "CUE_ABSENT"
     else:
-        candidate["accepted_cues"] = ["A", "tea"]
+        candidate["relation_state"] = "TAG_ABSENT"
+    candidate["relation_content_candidates"] = []
     return {
         "schema_version": SCHEMA_VERSION,
         "case_id": case_id,
@@ -102,11 +105,14 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             1.0,
         )
         row["source"]["image_caption"] = "a cup of tea on a table"
-        row["candidate"]["tag_content_exact_exists"] = True
+        row["candidate"]["relation_state"] = "EXACT_TAG_CONTENT"
+        row["candidate"]["relation_content_candidates"] = ["A likes tea."]
         record = structured_text_record(row)
         self.assertIn("Image: a cup of tea on a table", record["context_texts"])
-        index = STRUCTURAL_FEATURE_NAMES.index("tag_content_exact_exists")
+        self.assertEqual(record["support_texts"], [])
+        index = STRUCTURAL_FEATURE_NAMES.index("tag_relation_exact")
         self.assertEqual(record["structural_features"][index], 1.0)
+        self.assertFalse(any("count" in name for name in STRUCTURAL_FEATURE_NAMES))
 
     def test_indexed_bundle_routes_both_operations_and_backpropagates(self):
         bundle = self.make_bundle()
@@ -265,6 +271,36 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "leakage"):
             validate_evaluation_scope(bundle, {"conv-42"}, {"conv-42"})
+
+    def test_development_selection_prioritizes_weakest_mixed_state(self):
+        def metrics(saturation_ba):
+            return {
+                "balanced_accuracy": 0.88,
+                "delta_mae": 0.10,
+                "critical_positive_recall": {
+                    "delta_gte_0.30": {"recall": 0.96},
+                },
+                "by_state_variant": {
+                    "natural": {
+                        "balanced_accuracy": 0.86,
+                        "tp": 2, "fn": 1, "tn": 3, "fp": 1,
+                    },
+                    "cue_tag_saturation": {
+                        "balanced_accuracy": saturation_ba,
+                        "tp": 1, "fn": 1, "tn": 5, "fp": 0,
+                    },
+                    # Single-class states do not define a meaningful BA floor.
+                    "exact_coverage": {
+                        "balanced_accuracy": 0.5,
+                        "tp": 0, "fn": 0, "tn": 7, "fp": 0,
+                    },
+                },
+            }
+
+        self.assertGreater(
+            development_selection_key(metrics(0.75)),
+            development_selection_key(metrics(0.55)),
+        )
 
 
 if __name__ == "__main__":

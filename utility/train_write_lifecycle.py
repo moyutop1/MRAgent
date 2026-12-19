@@ -83,11 +83,60 @@ def evaluate(model, loader, device, factor_names) -> tuple[dict, list[dict]]:
     return summarize_predictions(rows, factor_names), rows
 
 
+def development_selection_key(metrics: dict) -> tuple:
+    """Prefer gate-passing, non-collapsed development checkpoints."""
+    critical = metrics["critical_positive_recall"]["delta_gte_0.30"]["recall"]
+    eligible_states = [
+        values["balanced_accuracy"]
+        for values in metrics["by_state_variant"].values()
+        if values["tp"] + values["fn"] > 0
+        and values["tn"] + values["fp"] > 0
+    ]
+    minimum_state_ba = min(eligible_states, default=0.0)
+    gates_pass = (
+        metrics["balanced_accuracy"] >= 0.85
+        and metrics["delta_mae"] <= 0.12
+        and critical >= 0.95
+    )
+    return (
+        int(gates_pass),
+        minimum_state_ba,
+        metrics["balanced_accuracy"],
+        critical,
+        -metrics["delta_mae"],
+    )
+
+
+def validate_development_bundle(train_bundle: dict, development_bundle: dict) -> None:
+    if any(record.get("split") != "test" for record in development_bundle["records"]):
+        raise ValueError("development-data must contain only split=test records")
+    train_samples = {record["sample_id"] for record in train_bundle["records"]}
+    development_samples = {
+        record["sample_id"] for record in development_bundle["records"]
+    }
+    overlap = train_samples & development_samples
+    if overlap:
+        raise ValueError(f"training/development conversation leakage: {sorted(overlap)}")
+    for field in (
+        "embedding_provider", "embedding_model", "input_dim", "factor_names",
+        "operation_ids", "structural_feature_names", "structural_dim",
+    ):
+        if train_bundle.get(field) != development_bundle.get(field):
+            raise ValueError(f"training/development {field} mismatch")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Train shared Cue/Tag+Content lifecycle utility."
     )
     parser.add_argument("--data", required=True)
+    parser.add_argument(
+        "--development-data",
+        help=(
+            "Optional strict split=test bundle evaluated after every epoch. "
+            "It never contributes gradients and saves .best_development.pt."
+        ),
+    )
     parser.add_argument("--output", required=True)
     parser.add_argument("--hidden-dim", type=int, default=384)
     parser.add_argument("--heads", type=int, default=6)
@@ -152,6 +201,21 @@ def main() -> int:
         pin_memory=device.type == "cuda",
         collate_fn=collate_lifecycle,
     )
+    development_loader = None
+    if args.development_data:
+        development_bundle = torch.load(
+            args.development_data, map_location="cpu", weights_only=False
+        )
+        validate_development_bundle(bundle, development_bundle)
+        development_dataset = IndexedLifecycleDataset(development_bundle)
+        development_loader = DataLoader(
+            development_dataset,
+            batch_size=args.batch_size,
+            shuffle=False,
+            num_workers=args.num_workers,
+            pin_memory=device.type == "cuda",
+            collate_fn=collate_lifecycle,
+        )
     model = LifecycleUtilityModel(
         input_dim=dataset.input_dim,
         factor_count=len(bundle["factor_names"]),
@@ -183,9 +247,13 @@ def main() -> int:
     history_path = output.with_suffix(output.suffix + ".history.jsonl")
     last_path = output.with_name(output.stem + ".last" + output.suffix)
     delta_path = output.with_name(output.stem + ".best_delta" + output.suffix)
+    development_path = output.with_name(
+        output.stem + ".best_development" + output.suffix
+    )
     history_path.write_text("", encoding="utf-8")
     best_balanced = float("-inf")
     best_delta = float("inf")
+    best_development_key = None
     print(
         f"device={device} records={len(dataset)} input_dim={dataset.input_dim} "
         f"embedding={bundle['embedding_provider']}/{bundle['embedding_model']} "
@@ -227,10 +295,16 @@ def main() -> int:
         train_metrics, prediction_rows = evaluate(
             model, evaluation_loader, device, bundle["factor_names"]
         )
+        development_metrics = None
+        if development_loader is not None:
+            development_metrics, _ = evaluate(
+                model, development_loader, device, bundle["factor_names"]
+            )
         summary = {
             "epoch": epoch,
             "loss": {key: value / examples for key, value in totals.items()},
             "train_metrics": train_metrics,
+            "development_metrics": development_metrics,
             "learning_rate": optimizer.param_groups[0]["lr"],
         }
         with history_path.open("a", encoding="utf-8") as target:
@@ -246,6 +320,16 @@ def main() -> int:
             f"delta_mae={train_metrics['delta_mae']:.4f} "
             f"factor_mae={train_metrics['factor_mae']:.4f}"
         )
+        if development_metrics is not None:
+            critical = development_metrics["critical_positive_recall"][
+                "delta_gte_0.30"
+            ]["recall"]
+            print(
+                f"development epoch={epoch} "
+                f"balanced_accuracy={development_metrics['balanced_accuracy']:.4f} "
+                f"delta_mae={development_metrics['delta_mae']:.4f} "
+                f"critical_recall={critical:.4f}"
+            )
         checkpoint = {
             "schema_version": "write-lifecycle-checkpoint-v2",
             "config": model.checkpoint_config(),
@@ -253,8 +337,11 @@ def main() -> int:
             "epoch": epoch,
             "train_loss": summary["loss"]["loss"],
             "train_metrics": train_metrics,
+            "development_metrics": development_metrics,
             "factor_names": bundle["factor_names"],
             "operation_ids": bundle["operation_ids"],
+            "structural_feature_names": bundle.get("structural_feature_names", []),
+            "source_schema_version": bundle.get("source_schema_version"),
             "embedding_provider": bundle["embedding_provider"],
             "embedding_model": bundle["embedding_model"],
             "training_sample_ids": sorted({
@@ -287,6 +374,11 @@ def main() -> int:
         if train_metrics["delta_mae"] < best_delta:
             best_delta = train_metrics["delta_mae"]
             torch.save(checkpoint, delta_path)
+        if development_metrics is not None:
+            selection_key = development_selection_key(development_metrics)
+            if best_development_key is None or selection_key > best_development_key:
+                best_development_key = selection_key
+                torch.save(checkpoint, development_path)
         if args.save_predictions and train_metrics["balanced_accuracy"] >= best_balanced:
             predictions_path = output.with_suffix(output.suffix + ".predictions.jsonl")
             with predictions_path.open("w", encoding="utf-8") as target:
@@ -300,12 +392,16 @@ def main() -> int:
         "best_epoch_by_training_balanced_accuracy": checkpoint["epoch"],
         "train_loss": checkpoint["train_loss"],
         "train_metrics": checkpoint["train_metrics"],
-        "no_validation_or_test_by_request": True,
+        "development_metrics": checkpoint.get("development_metrics"),
+        "no_validation_or_test_by_request": development_loader is None,
+        "development_is_evaluation_only": development_loader is not None,
         "history": str(history_path),
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"checkpoint: {output}")
     print(f"best_delta_checkpoint: {delta_path}")
     print(f"last_checkpoint: {last_path}")
+    if development_loader is not None:
+        print(f"best_development_checkpoint: {development_path}")
     print(f"history: {history_path}")
     print(f"metrics: {metrics_path}")
     return 0

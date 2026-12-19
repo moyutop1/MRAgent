@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from utility.rejudge_write_lifecycle_pairs import (
     build_pairs,
     JUDGE_POLICY_VERSION,
+    POLICY_INSTRUCTIONS,
     POLICY_PROMPT_SHA256,
     payload_sha256,
     seed_unchanged_pairs,
@@ -79,6 +80,11 @@ def paired_judgment(
 
 
 class PairedRejudgeTests(unittest.TestCase):
+    def test_policy_makes_tag_content_independent_and_rejects_counts(self):
+        self.assertIn("judged independently", POLICY_INSTRUCTIONS)
+        self.assertIn("do not use graph", POLICY_INSTRUCTIONS)
+        self.assertNotIn("conditioned only on Cues", POLICY_INSTRUCTIONS)
+
     def test_accepts_consistent_pair_and_builds_roles(self):
         natural = group("natural")
         counter = group("hard_distractor")

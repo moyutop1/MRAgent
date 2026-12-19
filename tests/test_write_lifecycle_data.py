@@ -14,6 +14,7 @@ from utility.write_lifecycle_data import (
     public_judge_payload,
     validate_judgment,
 )
+from utility.migrate_write_lifecycle_atomic_relations import migrate_row
 
 
 def jsonl(path, rows):
@@ -134,14 +135,18 @@ class WriteLifecycleDataTests(unittest.TestCase):
             if group["state_variant"] == "natural"
         ]
         first = natural[0]["proposal"]["cue_graph_features"]
-        self.assertFalse(any(item["cue_exact_exists"] for item in first))
+        self.assertTrue(all(
+            item["relation_state"] == "CUE_ABSENT" for item in first
+        ))
         second = natural[1]["proposal"]["cue_graph_features"]
         cue_b = next(item for item in second if item["cue"] == "B")
-        self.assertFalse(cue_b["cue_exact_exists"])
+        self.assertEqual(cue_b["relation_state"], "CUE_ABSENT")
         third = natural[2]["proposal"]["cue_graph_features"]
         cue_a = next(item for item in third if item["cue"] == "A")
-        self.assertTrue(cue_a["cue_exact_exists"])
-        self.assertFalse(cue_a["cue_tag_exact_exists"])
+        self.assertEqual(
+            cue_a["relation_state"], "CUE_PRESENT_TAG_ABSENT"
+        )
+        self.assertNotIn("cue_degree", cue_a)
 
     def test_judgment_expands_cues_then_atomic_tag_content(self):
         events = load_sample_events(self.dataset, self.baseline, "conv-1")
@@ -176,8 +181,10 @@ class WriteLifecycleDataTests(unittest.TestCase):
             if row["sample_id"] == "conv-1"
             and row["operation"] == "WRITE_TAG_CONTENT"
         )
-        self.assertEqual(tag_row["candidate"]["accepted_cues"], ["A"])
-        self.assertFalse(tag_row["candidate"]["tag_content_exact_exists"])
+        self.assertNotIn("accepted_cues", tag_row["candidate"])
+        self.assertEqual(
+            tag_row["candidate"]["relation_state"], "TAG_ABSENT"
+        )
         self.assertEqual(tag_row["label"], 1)
         self.assertEqual(tag_row["judge_policy_version"], "paired-v3-test")
         self.assertEqual(tag_row["judge_prompt_sha256"], "prompt-hash")
@@ -195,6 +202,12 @@ class WriteLifecycleDataTests(unittest.TestCase):
             "tag": duplicate["proposal"]["tag"],
             "content": duplicate["proposal"]["content"],
         }]
+        duplicate["proposal"]["tag_content_relation_state"] = (
+            "EXACT_TAG_CONTENT"
+        )
+        duplicate["proposal"]["tag_content_relation_candidates"] = [
+            duplicate["proposal"]["content"]
+        ]
         duplicate_rows = expand_judged_groups(
             [duplicate], evaluation_only=True
         )
@@ -202,8 +215,9 @@ class WriteLifecycleDataTests(unittest.TestCase):
             row for row in duplicate_rows
             if row["operation"] == "WRITE_TAG_CONTENT"
         )
-        self.assertTrue(
-            duplicate_tag["candidate"]["tag_content_exact_exists"]
+        self.assertEqual(
+            duplicate_tag["candidate"]["relation_state"],
+            "EXACT_TAG_CONTENT",
         )
         rows[0]["split"] = "train"
         weights = attach_train_weights(rows)
@@ -282,6 +296,40 @@ class WriteLifecycleDataTests(unittest.TestCase):
         self.assertGreater(
             weights[("WRITE_CUE", "cue_tag_saturation", 1)],
             weights[("WRITE_CUE", "natural", 1)],
+        )
+
+    def test_migration_preserves_targets_and_removes_cue_outcome_inputs(self):
+        row = {
+            "schema_version": "write-lifecycle-v2",
+            "operation": "WRITE_TAG_CONTENT",
+            "candidate": {
+                "accepted_cues": ["tea"],
+                "accepted_cue_graph_features": [{"cue_degree": 9}],
+                "tag_content_exact_exists": False,
+                "tag": "Preference",
+                "content": "A likes tea.",
+                "origin": "D1:1",
+                "conversation_time": "2024-01-01",
+            },
+            "memory_state": [{
+                "cues": ["coffee"],
+                "tag": "Preference",
+                "content": "A likes coffee.",
+            }],
+            "factor_scores": {name: 0.75 for name in FACTOR_NAMES},
+            "delta_utility": 0.3,
+            "label": 1,
+        }
+        migrated = migrate_row(row)
+        self.assertEqual(migrated["delta_utility"], 0.3)
+        self.assertEqual(migrated["label"], 1)
+        self.assertEqual(
+            migrated["candidate"]["relation_state"],
+            "TAG_PRESENT_NEW_CONTENT",
+        )
+        self.assertNotIn("accepted_cues", migrated["candidate"])
+        self.assertNotIn(
+            "accepted_cue_graph_features", migrated["candidate"]
         )
 
 

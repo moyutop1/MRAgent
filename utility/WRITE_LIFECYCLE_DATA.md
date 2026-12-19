@@ -224,6 +224,78 @@ python -m utility.build_write_lifecycle_data finalize \
 V4 requires new embedding caches and tensor bundles because both the ordered
 text inventory and structural dimension changed. Do not reuse v3 caches.
 
+### 2c. Independent atomic-relation v5 features
+
+V5 keeps the signed targets and seven factors but removes graph-count shortcuts
+and Cue-outcome dependence. `WRITE_CUE` uses four exact topology states:
+
+```text
+CUE_ABSENT
+CUE_PRESENT_TAG_ABSENT
+CUE_TAG_PRESENT_NEW_CONTENT
+EXACT_CUE_TAG_CONTENT
+```
+
+`WRITE_TAG_CONTENT` is judged and routed independently, with three states:
+
+```text
+TAG_ABSENT
+TAG_PRESENT_NEW_CONTENT
+EXACT_TAG_CONTENT
+```
+
+Neither route receives degree, edge, item-count, accepted-Cue-count, or
+accepted-Cue-ratio features. The encoder computes maximum same-relation Content
+cosine similarity with the configured embedding model. It can reuse cached
+vectors by exact text even when the new inventory is reordered; copy an old
+cache to the new output cache path first if the old artifact must be preserved.
+
+Migrate an already finalized pair of JSONL files in place without changing
+their factors, deltas, labels, splits, or weights:
+
+```bash
+python -m utility.migrate_write_lifecycle_atomic_relations \
+  data/utility/write_lifecycle/locomo_26_41_train_all_v4.jsonl \
+  data/utility/write_lifecycle/locomo_42_eval_v4.jsonl
+```
+
+Future prepare/re-judge/finalize runs produce the atomic schema directly. The
+paired Judge policy treats Cue and Tag+Content as independent candidate
+operations. Existing migrated v4 rows retain their original Judge provenance;
+the migration never fabricates replacement LLM labels.
+
+Training can evaluate the strict `conv-42` development bundle after every
+epoch without using it for gradients:
+
+```bash
+python -m utility.train_write_lifecycle \
+  --data data/utility/write_lifecycle/locomo_26_41_train_all_v5.pt \
+  --development-data data/utility/write_lifecycle/locomo_42_eval_v5.pt \
+  --output result/utility/write_lifecycle_26_41_train_all_v5_atomic.pt \
+  --epochs 16 \
+  --batch-size 64 \
+  --hidden-dim 384 \
+  --heads 6 \
+  --sign-weight 1 \
+  --delta-weight 1 \
+  --factor-weight 0.5 \
+  --pair-weight 1 \
+  --pair-direction-weight 0.25 \
+  --pair-margin 0.05 \
+  --sign-margin 0.10 \
+  --uncertainty-band 0.10 \
+  --lr-schedule cosine \
+  --warmup-ratio 0.05 \
+  --min-lr-ratio 0.10 \
+  --device cuda \
+  --save-predictions
+```
+
+This additionally saves `.best_development.pt`. Development selection first
+prefers checkpoints passing the aggregate BA/delta-MAE/critical-recall gates,
+then the weakest balanced accuracy among mixed-label state variants. Single-
+class states such as all-negative exact coverage do not define that floor.
+
 ## 3. Finalize both graph-held-out folds
 
 ```bash

@@ -32,6 +32,10 @@ def decision(delta, grounding=0.8, reason="adds distinct retrieval access"):
 
 def group(state_variant, exact_cue=False, exact_tag_content=False):
     memory_state = []
+    if exact_cue:
+        memory_state.append({
+            "cues": ["tea"], "tag": "Preference", "content": "A likes tea."
+        })
     if exact_tag_content:
         memory_state.append({"tag": "Preference", "content": "A likes tea."})
     return {
@@ -50,11 +54,6 @@ def group(state_variant, exact_cue=False, exact_tag_content=False):
             "cues": ["tea"],
             "tag": "Preference",
             "content": "A likes tea.",
-            "cue_graph_features": [{
-                "cue": "tea",
-                "cue_tag_exact_exists": exact_cue,
-                "cue_tag_content_max_similarity": 1.0 if exact_cue else 0.0,
-            }],
         },
         "memory_state": memory_state,
         "state_summary": {"full_memory_count": len(memory_state)},
@@ -70,11 +69,11 @@ def paired_judgment(
     return {
         "natural": {
             "cue_decisions": [{"cue_index": 0, **decision(natural_delta)}],
-            "tag_content_decision": decision(natural_tag_delta),
+            "content_decision": decision(natural_tag_delta),
         },
         "counterfactual": {
             "cue_decisions": [{"cue_index": 0, **decision(counter_delta)}],
-            "tag_content_decision": decision(counter_tag_delta),
+            "content_decision": decision(counter_tag_delta),
         },
     }
 
@@ -151,13 +150,13 @@ class PairedRejudgeTests(unittest.TestCase):
         natural = group("natural")
         counter = group("hard_distractor")
         value = paired_judgment()
-        value["natural"]["tag_content_decision"]["reason"] = (
+        value["natural"]["content_decision"]["reason"] = (
             "The grounded Tag+Content is not an exact duplicate and adds a "
             "modest distinct gratitude retrieval point."
         )
         normalized = validate_paired_judgment(natural, counter, value)
         self.assertEqual(
-            normalized["natural"]["tag_content_decision"]["delta_utility"],
+            normalized["natural"]["content_decision"]["delta_utility"],
             0.3,
         )
 
@@ -165,7 +164,7 @@ class PairedRejudgeTests(unittest.TestCase):
         natural = group("natural")
         counter = group("hard_distractor")
         value = paired_judgment()
-        value["natural"]["tag_content_decision"]["reason"] = (
+        value["natural"]["content_decision"]["reason"] = (
             "The proposal is an exact duplicate."
         )
         with self.assertRaisesRegex(ValueError, "contradicts its reason"):

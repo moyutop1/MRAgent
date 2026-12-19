@@ -1,6 +1,6 @@
 # MRAgent full-lifecycle memory utility project context
 
-Last updated: 2026-12-19
+Last updated: 2026-12-20
 
 This file is the project-scoped long-term context for future Codex sessions.
 It records settled research decisions, the current experiment setup, known
@@ -45,7 +45,7 @@ arXiv:2606.06036.
 - Existing rewritten logs can therefore be used directly; reconstructing the
   pre-rewrite input is unnecessary for the current WRITE definition.
 - `WRITE_CUE`: judge each proposed Cue separately.
-- `WRITE_TAG_CONTENT`: judge Tag+Content as one indivisible atomic proposal,
+- `WRITE_CONTENT`: judge Content with its Tag as one indivisible atomic proposal,
   independently of Cue acceptance outcomes, counts, or ratios.
 - Cue, Tag, and Content must not be judged as three independent atoms.
 - The operation is an explicit structured routing input. There is no operation
@@ -53,14 +53,14 @@ arXiv:2606.06036.
 - Semantic embeddings are model inputs and state-query tools, not the final
   utility rule. The learned evaluator makes the decision using the candidate
   and memory-set state.
-- Exact graph topology is categorical rather than count-based. Cue uses
-  `CUE_ABSENT`, `CUE_PRESENT_TAG_ABSENT`,
-  `CUE_TAG_PRESENT_NEW_CONTENT`, and `EXACT_CUE_TAG_CONTENT`. Tag+Content uses
-  `TAG_ABSENT`, `TAG_PRESENT_NEW_CONTENT`, and `EXACT_TAG_CONTENT`.
-- Degree, edge-count, Cue/Tag/Content-count, and accepted-Cue-count features are
-  excluded. Same-relation Content embedding similarity remains continuous
-  semantic evidence. Cue also retains embedding-based Top-K similar neighbors;
-  current default is `neighbor_k=8`.
+- Runtime input is limited to SOURCE/time, the candidate, and retrieved
+  Cue--Tag--Content Top-K records. Gold relation state is never an input.
+- Relation state is auxiliary supervision predicted from that visible Top-K.
+  Cue has four states from no Cue match through exact triple match; Content has
+  five states distinguishing Tag existence, Content existence, their pairing,
+  and exact Tag--Content coverage.
+- Degree, edge-count, item-count, accepted-Cue-count/ratio, gold relation
+  one-hots, and same-relation oracle features are excluded.
 - `SUPERSEDE` and `MERGE` are intentionally unsupported for now. When old and
   new information conflict, the current policy treats the new information as
   authoritative.
@@ -372,6 +372,33 @@ Existing v4 finalized train/evaluation JSONL files were migrated in place to
 the v3 finalized-row schema without changing factor targets, signed deltas,
 labels, splits, or weights. Their original paired-v3 Judge provenance is
 retained. Future annotations use the independent atomic paired-v4 policy.
+
+## Current mixed-conversation v6 construction
+
+The v5 implementation was an intermediate representation and must not be used
+for the next run because it supplied categorical relation state as a structural
+input. V6 derives relation state from the retrieved Top-K only and stores it
+under `auxiliary_targets`; the shared model predicts it with an auxiliary head.
+KEEP/DROP remains derived exclusively from signed delta.
+
+The fixed conversation manifest is
+`utility/locomo_write_lifecycle_split_v6.json`:
+
+- train: `conv-26, conv-30, conv-41, conv-43, conv-44, conv-47`;
+- validation: `conv-42, conv-48`;
+- untouched test: `conv-49, conv-50`.
+
+All splits are whole-conversation, disjoint, and contain multiple
+conversations. `conv-42` remains development because it has already influenced
+system design. Never mix rows or sessions from one conversation across splits.
+
+As of 2026-12-20, `data/locomo/MRAgent_baseline` contains complete
+rewrite+keyword graphs only for `conv-26`, `conv-41`, and `conv-42`. The seven
+missing graphs must be generated before the final v6 manifest can be prepared.
+The available three-graph preview has 6,930 paired-state groups and 33,796
+projected operation records; it is an integrity preview, not the final
+train/test dataset. All four Cue states and all five Content states are covered
+after adding `content_retag` and `content_cross_pair` counterfactuals.
 
 ## Settled experimental progression
 

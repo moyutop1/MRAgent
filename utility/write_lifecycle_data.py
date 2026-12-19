@@ -18,19 +18,22 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 
-SCHEMA_VERSION = "write-lifecycle-v3"
-LEGACY_SCHEMA_VERSIONS = {"write-lifecycle-v2"}
+SCHEMA_VERSION = "write-lifecycle-v4"
+LEGACY_SCHEMA_VERSIONS = {"write-lifecycle-v2", "write-lifecycle-v3"}
 CUE_RELATION_STATES = (
-    "CUE_ABSENT",
-    "CUE_PRESENT_TAG_ABSENT",
-    "CUE_TAG_PRESENT_NEW_CONTENT",
-    "EXACT_CUE_TAG_CONTENT",
+    "NO_CUE_MATCH_IN_TOPK",
+    "CUE_MATCH_TAG_UNSEEN_IN_TOPK",
+    "CUE_TAG_MATCH_NEW_CONTENT_IN_TOPK",
+    "CUE_TAG_CONTENT_MATCH_IN_TOPK",
 )
-TAG_CONTENT_RELATION_STATES = (
-    "TAG_ABSENT",
-    "TAG_PRESENT_NEW_CONTENT",
-    "EXACT_TAG_CONTENT",
+CONTENT_RELATION_STATES = (
+    "NO_TAG_NO_CONTENT_IN_TOPK",
+    "NO_TAG_CONTENT_MATCH_IN_TOPK",
+    "TAG_MATCH_NEW_CONTENT_IN_TOPK",
+    "TAG_AND_CONTENT_MATCH_NEW_PAIR_IN_TOPK",
+    "TAG_CONTENT_MATCH_IN_TOPK",
 )
+RELATION_STATES = CUE_RELATION_STATES + CONTENT_RELATION_STATES
 FACTOR_NAMES = (
     "grounding",
     "context_alignment",
@@ -319,7 +322,7 @@ def cue_relation_state(
     content: object,
     full_state: Sequence[Mapping],
 ) -> tuple[str, list[str]]:
-    """Return exact Cue--Tag--Content topology and same-relation contents."""
+    """Classify the Cue relation observable in the retrieved Top-K only."""
     cue_key = normalized_text(cue)
     tag_key = normalized_text(tag)
     content_key = normalized_text(content)
@@ -328,45 +331,67 @@ def cue_relation_state(
         if cue_key in {normalized_text(value) for value in item_cues(item)}
     ]
     if not matching_cue:
-        return "CUE_ABSENT", []
+        return "NO_CUE_MATCH_IN_TOPK", []
     matching_tag = [
         item for item in matching_cue
         if normalized_text(item.get("tag")) == tag_key
     ]
     if not matching_tag:
-        return "CUE_PRESENT_TAG_ABSENT", []
+        return "CUE_MATCH_TAG_UNSEEN_IN_TOPK", []
     relation_contents = list(dict.fromkeys(
         " ".join(str(item.get("content") or "").split())
         for item in matching_tag
         if str(item.get("content") or "").strip()
     ))
     if any(normalized_text(value) == content_key for value in relation_contents):
-        return "EXACT_CUE_TAG_CONTENT", relation_contents
-    return "CUE_TAG_PRESENT_NEW_CONTENT", relation_contents
+        return "CUE_TAG_CONTENT_MATCH_IN_TOPK", relation_contents
+    return "CUE_TAG_MATCH_NEW_CONTENT_IN_TOPK", relation_contents
 
 
-def tag_content_relation_state(
+def content_relation_state(
     tag: object,
     content: object,
     full_state: Sequence[Mapping],
 ) -> tuple[str, list[str]]:
-    """Return exact Tag--Content topology independently of Cue decisions."""
+    """Classify the Content relation observable in the retrieved Top-K only.
+
+    Tag and Content existence are deliberately separated from their pairing.
+    This distinguishes a genuinely unseen Content from an existing Content
+    proposed under a new Tag, without using graph counts or degrees.
+    """
     tag_key = normalized_text(tag)
     content_key = normalized_text(content)
     matching_tag = [
         item for item in full_state
         if normalized_text(item.get("tag")) == tag_key
     ]
+    matching_content = [
+        item for item in full_state
+        if normalized_text(item.get("content")) == content_key
+    ]
+    if not matching_tag and not matching_content:
+        return "NO_TAG_NO_CONTENT_IN_TOPK", []
     if not matching_tag:
-        return "TAG_ABSENT", []
+        return "NO_TAG_CONTENT_MATCH_IN_TOPK", [
+            " ".join(str(item.get("content") or "").split())
+            for item in matching_content
+        ]
     relation_contents = list(dict.fromkeys(
         " ".join(str(item.get("content") or "").split())
         for item in matching_tag
         if str(item.get("content") or "").strip()
     ))
     if any(normalized_text(value) == content_key for value in relation_contents):
-        return "EXACT_TAG_CONTENT", relation_contents
-    return "TAG_PRESENT_NEW_CONTENT", relation_contents
+        return "TAG_CONTENT_MATCH_IN_TOPK", relation_contents
+    if matching_content:
+        return "TAG_AND_CONTENT_MATCH_NEW_PAIR_IN_TOPK", relation_contents
+    return "TAG_MATCH_NEW_CONTENT_IN_TOPK", relation_contents
+
+
+# Transitional import alias for older analysis scripts. New rows and model
+# routes use WRITE_CONTENT and CONTENT_RELATION_STATES.
+TAG_CONTENT_RELATION_STATES = CONTENT_RELATION_STATES
+tag_content_relation_state = content_relation_state
 
 
 def cue_relation_state_from_features(features: Mapping) -> str:
@@ -379,12 +404,12 @@ def cue_relation_state_from_features(features: Mapping) -> str:
         or features.get("cue_tag_exact_exists")
     )
     if not cue_exists:
-        return "CUE_ABSENT"
+        return "NO_CUE_MATCH_IN_TOPK"
     if not features.get("cue_tag_exact_exists"):
-        return "CUE_PRESENT_TAG_ABSENT"
+        return "CUE_MATCH_TAG_UNSEEN_IN_TOPK"
     if float(features.get("cue_tag_content_max_similarity") or 0.0) >= 0.999999:
-        return "EXACT_CUE_TAG_CONTENT"
-    return "CUE_TAG_PRESENT_NEW_CONTENT"
+        return "CUE_TAG_CONTENT_MATCH_IN_TOPK"
+    return "CUE_TAG_MATCH_NEW_CONTENT_IN_TOPK"
 
 
 def cue_graph_features(candidate: Mapping, full_state: Sequence[Mapping]) -> list[dict]:
@@ -454,13 +479,17 @@ def _hard_decoy(
 def choose_counterfactual_type(memory_id: str) -> str:
     """Choose one controlled state edit for each natural proposal."""
     value = stable_fraction(memory_id)
-    if value < 0.40:
+    if value < 0.30:
         return "exact_coverage"
-    if value < 0.70:
+    if value < 0.50:
         return "covering_omission"
-    if value < 0.90:
+    if value < 0.70:
         return "cue_tag_saturation"
-    return "hard_distractor"
+    if value < 0.80:
+        return "hard_distractor"
+    if value < 0.90:
+        return "content_retag"
+    return "content_cross_pair"
 
 
 def _synthetic_item(candidate: Mapping, variant: str, content: str | None = None) -> dict:
@@ -479,6 +508,7 @@ def perturb_state(
     candidate: Mapping,
     natural_state: Sequence[Mapping],
     all_events: Sequence[Mapping],
+    limit: int,
 ) -> tuple[list[dict], dict]:
     state = [dict(item) for item in natural_state]
     metadata: dict[str, object] = {"requested_variant": variant}
@@ -523,6 +553,44 @@ def perturb_state(
         state.append(decoy)
         metadata["inserted_memory_id"] = decoy["memory_id"]
         metadata["structural_insert"] = False
+    elif variant in {"content_retag", "content_cross_pair"} and decoy is not None:
+        candidate_tag = normalized_text(candidate.get("tag"))
+        candidate_content = normalized_text(candidate.get("content"))
+        # Remove exact candidate-Tag items so the requested Content topology is
+        # controlled solely by the inserted observed Top-K records.
+        removed = [
+            item["memory_id"] for item in state
+            if normalized_text(item.get("tag")) == candidate_tag
+        ]
+        state = [
+            item for item in state
+            if normalized_text(item.get("tag")) != candidate_tag
+        ]
+        alternate_tag = decoy["tag"]
+        if normalized_text(alternate_tag) == candidate_tag:
+            alternate_tag = f"alternate {candidate['tag']}"
+        content_copy = {
+            **_synthetic_item(candidate, variant),
+            "memory_id": f"synthetic:{variant}:content:{candidate['memory_id']}",
+            "cues": list(decoy.get("cues") or []),
+            "tag": alternate_tag,
+        }
+        inserted_items = [content_copy]
+        state.append(content_copy)
+        if variant == "content_cross_pair":
+            distinct_content = decoy["content"]
+            if normalized_text(distinct_content) == candidate_content:
+                distinct_content = f"Distinct context for {candidate['content']}"
+            tag_copy = {
+                **_synthetic_item(candidate, variant, content=distinct_content),
+                "memory_id": f"synthetic:{variant}:tag:{candidate['memory_id']}",
+                "cues": list(decoy.get("cues") or []),
+            }
+            inserted_items.append(tag_copy)
+            state.append(tag_copy)
+        metadata["removed_memory_ids"] = removed
+        metadata["inserted_items"] = inserted_items
+        metadata["structural_insert"] = True
     else:
         variant = "exact_coverage"
         inserted = _synthetic_item(candidate, variant)
@@ -530,6 +598,25 @@ def perturb_state(
         metadata["inserted_memory_id"] = inserted["memory_id"]
         metadata["inserted_item"] = inserted
         metadata["structural_insert"] = True
+    if len(state) > limit:
+        inserted_ids = {
+            str(item.get("memory_id"))
+            for item in metadata.get("inserted_items") or []
+        }
+        if metadata.get("inserted_item"):
+            inserted_ids.add(str(metadata["inserted_item"]["memory_id"]))
+        if metadata.get("inserted_memory_id"):
+            inserted_ids.add(str(metadata["inserted_memory_id"]))
+        while len(state) > limit:
+            removable = [
+                (relevance_score(candidate, item, len(state) - index), index)
+                for index, item in enumerate(state)
+                if str(item.get("memory_id")) not in inserted_ids
+            ]
+            if not removable:
+                raise ValueError(f"{variant} inserts more than Top-K limit {limit}")
+            _, index = min(removable)
+            state.pop(index)
     metadata["effective_variant"] = variant
     return state, metadata
 
@@ -543,9 +630,13 @@ def make_group(
     full_state: Sequence[Mapping] | None = None,
 ) -> dict:
     group_id = f"{event['memory_id']}:STATE:{variant}"
-    graph_state = list(full_state or [])
-    tag_relation_state, tag_relation_contents = tag_content_relation_state(
-        event.get("tag"), event.get("content"), graph_state
+    # These are auxiliary labels derived from exactly the same retrieved
+    # Top-K that the runtime evaluator will see. Never derive them from the
+    # hidden full graph and never expose them as model inputs.
+    retrieved_state = list(state)
+    cue_states = cue_graph_features(event, retrieved_state)
+    content_state, _ = content_relation_state(
+        event.get("tag"), event.get("content"), retrieved_state
     )
     return {
         "schema_version": SCHEMA_VERSION,
@@ -564,13 +655,14 @@ def make_group(
             "cues": list(event.get("cue_candidates") or []),
             "tag": event["tag"],
             "content": event["content"],
-            "cue_graph_features": cue_graph_features(
-                event, graph_state
-            ),
-            "tag_content_relation_state": tag_relation_state,
-            "tag_content_relation_candidates": tag_relation_contents,
         },
-        "memory_state": list(state),
+        "memory_state": retrieved_state,
+        "auxiliary_targets": {
+            "cue_relation_states": [
+                item["relation_state"] for item in cue_states
+            ],
+            "content_relation_state": content_state,
+        },
         "state_summary": {
             "full_memory_count": full_state_size,
             "visible_relevant_count": len(state),
@@ -597,18 +689,26 @@ def build_judge_groups(
             if include_counterfactuals:
                 requested = choose_counterfactual_type(event["memory_id"])
                 state, metadata = perturb_state(
-                    requested, event, natural_state, prior
+                    requested, event, natural_state, prior, state_limit
                 )
                 effective = str(metadata["effective_variant"])
                 full_counter_state = [dict(item) for item in full_natural_state]
                 removed_id = metadata.get("removed_memory_id")
+                removed_ids = set(metadata.get("removed_memory_ids") or [])
                 if removed_id:
+                    removed_ids.add(removed_id)
+                if removed_ids:
                     full_counter_state = [
                         item for item in full_counter_state
-                        if item["memory_id"] != removed_id
+                        if item["memory_id"] not in removed_ids
                     ]
                 if metadata.get("structural_insert"):
-                    full_counter_state.append(dict(metadata["inserted_item"]))
+                    inserted_items = metadata.get("inserted_items") or [
+                        metadata.get("inserted_item")
+                    ]
+                    full_counter_state.extend(
+                        dict(item) for item in inserted_items if item
+                    )
                 counterfactual = make_group(
                     event, state, len(full_counter_state), effective, metadata,
                     full_state=full_counter_state,
@@ -642,7 +742,6 @@ def public_judge_payload(group: Mapping) -> dict:
         "source": group["source"],
         "proposal": proposal,
         "memory_state": memory_state,
-        "state_summary": group["state_summary"],
     }
 
 
@@ -655,15 +754,14 @@ The proposal was produced from SOURCE but has not yet been committed. Never use
 future conversations. The supplied MEMORY_STATE is the candidate-relevant view
 of the set immediately before this proposal.
 
-Each proposed Cue includes one exact pre-commit atomic relation state. Use that
-state when judging whether adding this complete Cue -> (Tag, Content) relation
-has genuine marginal value. Do not use graph degree or edge counts as utility
-proxies.
+Infer redundancy and coverage only from the supplied retrieved MEMORY_STATE.
+No precomputed relation state, graph degree, edge count, or global graph fact
+is available to the evaluator.
 
 Evaluate in this exact order:
 1. For every proposed Cue, decide the utility of adding the Cue ->
    (Tag, Content) relation. A Cue is a retrieval key, not a summary.
-2. Evaluate Tag+Content as a separate atomic proposal. Its decision is
+2. Evaluate Content-with-Tag as a separate atomic proposal. Its decision is
    independent of how many Cue proposals are accepted or rejected. Tag is the
    relation label and Content is the rewritten event.
 
@@ -697,7 +795,7 @@ Return JSON only with this shape:
       "reason": "one short sentence"
     }}
   ],
-  "tag_content_decision": {{
+  "content_decision": {{
     "scores": {{"grounding": 0.00, "context_alignment": 0.00,
       "marginal_gain": 0.00, "non_redundancy": 0.00,
       "set_consistency": 0.00, "structural_coherence": 0.00,
@@ -708,7 +806,7 @@ Return JSON only with this shape:
 }}
 
 There must be exactly one cue_decision for each Cue, in input order. If there
-are no Cues, return an empty cue_decisions array and still judge Tag+Content.
+are no Cues, return an empty cue_decisions array and still judge Content.
 
 INPUT:
 {payload}
@@ -776,8 +874,9 @@ def validate_judgment(group: Mapping, judgment: Mapping) -> dict:
         "cue_decisions": [
             {"cue_index": index, **by_index[index]} for index in range(len(cues))
         ],
-        "tag_content_decision": validate_decision(
-            judgment.get("tag_content_decision"), "tag_content_decision"
+        "content_decision": validate_decision(
+            judgment.get("content_decision", judgment.get("tag_content_decision")),
+            "content_decision",
         ),
     }
 
@@ -810,38 +909,82 @@ def assign_splits(
             row["split"] = "train"
 
 
+def assign_conversation_splits(
+    rows: Sequence[dict], split_samples: Mapping[str, Sequence[str]]
+) -> None:
+    """Assign whole conversations to disjoint train/validation/test splits."""
+    allowed = {"train", "validation", "test"}
+    unknown = set(split_samples) - allowed
+    if unknown:
+        raise ValueError(f"unknown split names: {sorted(unknown)}")
+    normalized = {
+        split: {str(value) for value in split_samples.get(split, [])}
+        for split in allowed
+    }
+    if len(normalized["train"]) < 2 or len(normalized["test"]) < 2:
+        raise ValueError(
+            "mixed-conversation training and test each require at least two "
+            "whole conversations"
+        )
+    owner = {}
+    for split, sample_ids in normalized.items():
+        for sample_id in sample_ids:
+            if sample_id in owner:
+                raise ValueError(
+                    f"conversation leakage: {sample_id} appears in both "
+                    f"{owner[sample_id]} and {split}"
+                )
+            owner[sample_id] = split
+    present = {str(row["sample_id"]) for row in rows}
+    missing = set(owner) - present
+    unassigned = present - set(owner)
+    if missing or unassigned:
+        raise ValueError(
+            "split manifest does not exactly cover finalized conversations: "
+            f"missing={sorted(missing)} unassigned={sorted(unassigned)}"
+        )
+    for row in rows:
+        row["split"] = owner[str(row["sample_id"])]
+
+
 def expand_judged_groups(
     judged_groups: Sequence[Mapping],
     test_sample: str | None = None,
     validation_fraction: float = 0.2,
     all_train: bool = False,
     evaluation_only: bool = False,
+    split_samples: Mapping[str, Sequence[str]] | None = None,
 ) -> list[dict]:
-    selected_modes = sum((all_train, evaluation_only, test_sample is not None))
+    selected_modes = sum((
+        all_train, evaluation_only, test_sample is not None,
+        split_samples is not None,
+    ))
     if selected_modes != 1:
         raise ValueError(
-            "select exactly one of all_train, evaluation_only, or test_sample"
+            "select exactly one of all_train, evaluation_only, test_sample, "
+            "or split_samples"
         )
     rows = []
     for group in judged_groups:
         judgment = validate_judgment(group, group.get("judgment"))
         cues = group["proposal"].get("cues") or []
-        cue_graph = group["proposal"].get("cue_graph_features") or []
-        if len(cue_graph) != len(cues):
-            raise ValueError(f"{group['group_id']} cue graph features are misaligned")
-        tag_relation_state = group["proposal"].get(
-            "tag_content_relation_state"
-        )
-        tag_relation_contents = group["proposal"].get(
-            "tag_content_relation_candidates"
-        )
-        if tag_relation_state not in TAG_CONTENT_RELATION_STATES:
-            tag_relation_state, tag_relation_contents = tag_content_relation_state(
+        auxiliary = group.get("auxiliary_targets") or {}
+        cue_states = list(auxiliary.get("cue_relation_states") or [])
+        if len(cue_states) != len(cues) or any(
+            state not in CUE_RELATION_STATES for state in cue_states
+        ):
+            cue_states = [
+                item["relation_state"] for item in cue_graph_features(
+                    group["proposal"], group.get("memory_state") or []
+                )
+            ]
+        content_state = auxiliary.get("content_relation_state")
+        if content_state not in CONTENT_RELATION_STATES:
+            content_state, _ = content_relation_state(
                 group["proposal"].get("tag"),
                 group["proposal"].get("content"),
                 group.get("memory_state") or [],
             )
-        tag_relation_contents = list(tag_relation_contents or [])
         base_memory_id = group["proposal"]["memory_id"]
         pair_role = "natural" if group["state_variant"] == "natural" else "counterfactual"
         common = {
@@ -878,33 +1021,27 @@ def expand_judged_groups(
                     "conversation_time": group["proposal"].get(
                         "conversation_time"
                     ),
-                    "relation_state": cue_relation_state_from_features(
-                        cue_graph[index]
-                    ),
-                    "relation_content_candidates": list(
-                        cue_graph[index].get("relation_content_candidates") or []
-                    ),
                 },
+                "auxiliary_targets": {"relation_state": cue_states[index]},
                 "factor_scores": item["scores"],
                 "factor_vector": [item["scores"][name] for name in FACTOR_NAMES],
                 "delta_utility": item["delta_utility"],
                 "label": int(item["delta_utility"] > 0),
                 "reason": item["reason"],
             })
-        item = judgment["tag_content_decision"]
+        item = judgment["content_decision"]
         rows.append({
             **common,
-            "case_id": f"{group['group_id']}:WRITE_TAG_CONTENT",
-            "pair_id": f"{base_memory_id}:WRITE_TAG_CONTENT",
-            "operation": "WRITE_TAG_CONTENT",
+            "case_id": f"{group['group_id']}:WRITE_CONTENT",
+            "pair_id": f"{base_memory_id}:WRITE_CONTENT",
+            "operation": "WRITE_CONTENT",
             "candidate": {
                 "tag": group["proposal"]["tag"],
                 "content": group["proposal"]["content"],
                 "origin": group["proposal"]["origin"],
                 "conversation_time": group["proposal"].get("conversation_time"),
-                "relation_state": tag_relation_state,
-                "relation_content_candidates": tag_relation_contents,
             },
+            "auxiliary_targets": {"relation_state": content_state},
             "factor_scores": item["scores"],
             "factor_vector": [item["scores"][name] for name in FACTOR_NAMES],
             "delta_utility": item["delta_utility"],
@@ -920,6 +1057,8 @@ def expand_judged_groups(
     elif evaluation_only:
         for row in rows:
             row["split"] = "test"
+    elif split_samples is not None:
+        assign_conversation_splits(rows, split_samples)
     else:
         assign_splits(rows, str(test_sample), validation_fraction)
     return rows

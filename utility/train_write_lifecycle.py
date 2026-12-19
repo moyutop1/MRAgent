@@ -51,6 +51,8 @@ def evaluate(model, loader, device, factor_names) -> tuple[dict, list[dict]]:
             outputs = forward_batch(model, batch)
             factor_predictions = outputs["factor_scores"].cpu().tolist()
             factor_targets = batch["factor_targets"].cpu().tolist()
+            relation_predictions = outputs["relation_logits"].argmax(dim=1).cpu().tolist()
+            relation_targets = batch["relation_state_target"].cpu().tolist()
             deltas = outputs["delta_utility"].cpu().tolist()
             delta_targets = batch["delta_target"].cpu().tolist()
             operations = batch["operation"].cpu().tolist()
@@ -59,11 +61,12 @@ def evaluate(model, loader, device, factor_names) -> tuple[dict, list[dict]]:
                 case_ids, group_ids, sample_ids, state_variants,
                 pair_ids, pair_roles, operations, labels, deltas, delta_targets,
                 factor_predictions, factor_targets,
+                relation_predictions, relation_targets,
             ):
                 (
                     case_id, group_id, sample_id, state_variant,
                     pair_id, pair_role, operation, label, delta, delta_target,
-                    factors, targets,
+                    factors, targets, relation_prediction, relation_target,
                 ) = values
                 rows.append({
                     "case_id": case_id,
@@ -79,6 +82,8 @@ def evaluate(model, loader, device, factor_names) -> tuple[dict, list[dict]]:
                     "delta_target": delta_target,
                     "factor_predictions": factors,
                     "factor_targets": targets,
+                    "relation_state_prediction": relation_prediction,
+                    "relation_state_target": relation_target,
                 })
     return summarize_predictions(rows, factor_names), rows
 
@@ -148,6 +153,7 @@ def main() -> int:
     parser.add_argument("--sign-weight", type=float, default=1.0)
     parser.add_argument("--delta-weight", type=float, default=1.0)
     parser.add_argument("--factor-weight", type=float, default=0.5)
+    parser.add_argument("--relation-weight", type=float, default=0.25)
     parser.add_argument("--pair-weight", type=float, default=1.0)
     parser.add_argument("--pair-direction-weight", type=float, default=0.25)
     parser.add_argument("--pair-margin", type=float, default=0.05)
@@ -223,6 +229,7 @@ def main() -> int:
         num_heads=args.heads,
         dropout=args.dropout,
         structural_dim=dataset.structural_dim,
+        relation_state_count=len(bundle["relation_state_ids"]),
     ).to(device)
     if any("operation_embedding" in name for name, _ in model.named_parameters()):
         raise RuntimeError("lifecycle model must not contain an operation embedding")
@@ -265,6 +272,7 @@ def main() -> int:
         totals = {
             "loss": 0.0, "sign": 0.0, "delta": 0.0,
             "factors": 0.0, "pair": 0.0, "pair_regression": 0.0,
+            "relation": 0.0,
             "pair_direction": 0.0, "pairs": 0.0,
         }
         examples = 0
@@ -278,6 +286,7 @@ def main() -> int:
                 args.sign_weight,
                 args.delta_weight,
                 args.factor_weight,
+                args.relation_weight,
                 args.pair_weight,
                 args.pair_direction_weight,
                 args.pair_margin,
@@ -314,6 +323,7 @@ def main() -> int:
             f"sign={summary['loss']['sign']:.4f} "
             f"delta={summary['loss']['delta']:.4f} "
             f"factors={summary['loss']['factors']:.4f} "
+            f"relation={summary['loss']['relation']:.4f} "
             f"pair={summary['loss']['pair']:.4f} "
             f"accuracy={train_metrics['accuracy']:.4f} "
             f"balanced_accuracy={train_metrics['balanced_accuracy']:.4f} "
@@ -331,7 +341,7 @@ def main() -> int:
                 f"critical_recall={critical:.4f}"
             )
         checkpoint = {
-            "schema_version": "write-lifecycle-checkpoint-v2",
+            "schema_version": "write-lifecycle-checkpoint-v3",
             "config": model.checkpoint_config(),
             "model_state": model.state_dict(),
             "epoch": epoch,
@@ -340,6 +350,7 @@ def main() -> int:
             "development_metrics": development_metrics,
             "factor_names": bundle["factor_names"],
             "operation_ids": bundle["operation_ids"],
+            "relation_state_ids": bundle["relation_state_ids"],
             "structural_feature_names": bundle.get("structural_feature_names", []),
             "source_schema_version": bundle.get("source_schema_version"),
             "embedding_provider": bundle["embedding_provider"],
@@ -352,6 +363,7 @@ def main() -> int:
                 "sign": args.sign_weight,
                 "delta": args.delta_weight,
                 "factors": args.factor_weight,
+                "relation": args.relation_weight,
                 "pair": args.pair_weight,
                 "pair_direction": args.pair_direction_weight,
                 "pair_margin": args.pair_margin,

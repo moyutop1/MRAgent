@@ -38,10 +38,9 @@ def finalized_row(case_id, operation, delta, sample_weight):
     }
     if operation == "WRITE_CUE":
         candidate["cue"] = "tea"
-        candidate["relation_state"] = "CUE_ABSENT"
+        relation_state = "NO_CUE_MATCH_IN_TOPK"
     else:
-        candidate["relation_state"] = "TAG_ABSENT"
-    candidate["relation_content_candidates"] = []
+        relation_state = "NO_TAG_NO_CONTENT_IN_TOPK"
     return {
         "schema_version": SCHEMA_VERSION,
         "case_id": case_id,
@@ -64,6 +63,7 @@ def finalized_row(case_id, operation, delta, sample_weight):
             "conversation_time": "2023-12-01",
         }],
         "candidate": candidate,
+        "auxiliary_targets": {"relation_state": relation_state},
         "factor_scores": factors(0.75 if delta > 0 else 0.25),
         "delta_utility": delta,
         "label": int(delta > 0),
@@ -76,7 +76,7 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
     def make_bundle(self):
         rows = [
             finalized_row("g1:WRITE_CUE:0", "WRITE_CUE", 0.6, 0.4),
-            finalized_row("g2:WRITE_TAG_CONTENT", "WRITE_TAG_CONTENT", -0.4, 4.0),
+            finalized_row("g2:WRITE_CONTENT", "WRITE_CONTENT", -0.4, 4.0),
         ]
         # Reuse the production first pass to obtain its exact deterministic text order.
         from utility.write_lifecycle_encoding import (
@@ -91,7 +91,7 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             weight_mode="sqrt", weight_cap=5.0, storage_dtype=torch.float32,
         )
 
-    def test_source_caption_and_atomic_duplicate_feature_are_encoded(self):
+    def test_source_caption_is_encoded_but_relation_target_is_not_input(self):
         from utility.write_lifecycle_encoding import (
             STRUCTURAL_FEATURE_NAMES,
             source_texts,
@@ -99,20 +99,23 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         )
 
         row = finalized_row(
-            "g-caption:WRITE_TAG_CONTENT",
-            "WRITE_TAG_CONTENT",
+            "g-caption:WRITE_CONTENT",
+            "WRITE_CONTENT",
             -0.2,
             1.0,
         )
         row["source"]["image_caption"] = "a cup of tea on a table"
-        row["candidate"]["relation_state"] = "EXACT_TAG_CONTENT"
-        row["candidate"]["relation_content_candidates"] = ["A likes tea."]
+        row["memory_state"] = [{
+            "cues": ["tea"], "tag": "Preference", "content": "A likes tea.",
+            "conversation_time": "2023-12-01",
+        }]
+        row["auxiliary_targets"]["relation_state"] = "TAG_CONTENT_MATCH_IN_TOPK"
         record = structured_text_record(row)
         self.assertIn("Image: a cup of tea on a table", record["context_texts"])
         self.assertEqual(record["support_texts"], [])
-        index = STRUCTURAL_FEATURE_NAMES.index("tag_relation_exact")
-        self.assertEqual(record["structural_features"][index], 1.0)
-        self.assertFalse(any("count" in name for name in STRUCTURAL_FEATURE_NAMES))
+        self.assertEqual(STRUCTURAL_FEATURE_NAMES, ())
+        self.assertEqual(record["structural_features"], [])
+        self.assertIsInstance(record["relation_state_target"], int)
 
     def test_indexed_bundle_routes_both_operations_and_backpropagates(self):
         bundle = self.make_bundle()
@@ -126,6 +129,7 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         outputs = forward_batch(model, batch)
         self.assertEqual(outputs["factor_scores"].shape, (2, 7))
         self.assertEqual(outputs["delta_utility"].shape, (2,))
+        self.assertEqual(outputs["relation_logits"].shape, (2, 9))
         self.assertTrue(torch.all(outputs["factor_scores"] >= 0))
         self.assertTrue(torch.all(outputs["factor_scores"] <= 1))
         self.assertTrue(torch.all(outputs["delta_utility"] >= -1))
@@ -135,7 +139,7 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(loss))
         self.assertEqual(
             set(components), {
-                "sign", "delta", "factors", "pair", "pair_regression",
+                "sign", "delta", "factors", "relation", "pair", "pair_regression",
                 "pair_direction", "pairs",
             }
         )
@@ -151,7 +155,7 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
     def test_streaming_compaction_matches_standard_encoding(self):
         rows = [
             finalized_row("g1:WRITE_CUE:0", "WRITE_CUE", 0.6, 0.4),
-            finalized_row("g2:WRITE_TAG_CONTENT", "WRITE_TAG_CONTENT", -0.4, 4.0),
+            finalized_row("g2:WRITE_CONTENT", "WRITE_CONTENT", -0.4, 4.0),
         ]
         from utility.write_lifecycle_encoding import (
             build_bundle_from_compact,
@@ -201,11 +205,13 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         outputs = {
             "delta_utility": torch.tensor([0.2, -0.2], requires_grad=True),
             "factor_scores": torch.full((2, 7), 0.5, requires_grad=True),
+            "relation_logits": torch.zeros((2, 9), requires_grad=True),
         }
         batch = {
             "label": torch.tensor([0.0, 0.0]),
             "delta_target": torch.tensor([0.0, 0.0]),
             "factor_targets": torch.full((2, 7), 0.5),
+            "relation_state_target": torch.tensor([0, 0]),
             "sample_weight": torch.ones(2),
             "pair_id": ["a", "b"],
             "pair_role": ["unpaired", "unpaired"],
@@ -217,11 +223,13 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         outputs = {
             "delta_utility": torch.tensor([0.2, -0.2], requires_grad=True),
             "factor_scores": torch.full((2, 7), 0.5, requires_grad=True),
+            "relation_logits": torch.zeros((2, 9), requires_grad=True),
         }
         batch = {
             "label": torch.tensor([0.0, 1.0]),
             "delta_target": torch.tensor([-0.3, 0.3]),
             "factor_targets": torch.full((2, 7), 0.5),
+            "relation_state_target": torch.tensor([0, 0]),
             "sample_weight": torch.ones(2),
             "pair_id": ["a", "a"],
             "pair_role": ["natural", "counterfactual"],
@@ -239,6 +247,8 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             "factor_targets": [0.5] * 7,
             "state_variant": "natural",
             "sample_id": "conv-held-out",
+            "relation_state_prediction": 0,
+            "relation_state_target": 0,
         }
         rows = [
             {

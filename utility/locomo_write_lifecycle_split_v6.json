@@ -1,0 +1,27 @@
+{
+  "schema_version": "write-lifecycle-conversation-split-v1",
+  "selection_seed": 7,
+  "train_samples": [
+    "conv-26",
+    "conv-30",
+    "conv-41",
+    "conv-43",
+    "conv-44",
+    "conv-47"
+  ],
+  "validation_samples": [
+    "conv-42",
+    "conv-48"
+  ],
+  "test_samples": [
+    "conv-49",
+    "conv-50"
+  ],
+  "notes": [
+    "Every conversation belongs to exactly one split.",
+    "conv-42 remains development because it already influenced system design.",
+    "Among previously unused conversations, test ids are the first two from a seed-7 shuffle; conv-48 is the next development id.",
+    "The final test contains two previously unused conversations.",
+    "Do not finalize this manifest until every listed rewrite+keyword graph exists."
+  ]
+}

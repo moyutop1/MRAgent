@@ -9,12 +9,9 @@ from pathlib import Path
 from typing import Mapping
 
 from utility.write_lifecycle_data import (
-    CUE_RELATION_STATES,
     SCHEMA_VERSION,
-    TAG_CONTENT_RELATION_STATES,
     cue_relation_state,
-    cue_relation_state_from_features,
-    tag_content_relation_state,
+    content_relation_state,
 )
 
 
@@ -29,47 +26,29 @@ def migrate_row(row: Mapping) -> dict:
     }
     if operation == "WRITE_CUE":
         base["cue"] = candidate.get("cue")
-        relation_state = candidate.get("relation_state")
-        relation_contents = candidate.get("relation_content_candidates")
-        if relation_state not in CUE_RELATION_STATES:
-            legacy = candidate.get("graph_features") or {}
-            if legacy:
-                relation_state = cue_relation_state_from_features(legacy)
-            else:
-                relation_state, relation_contents = cue_relation_state(
-                    candidate.get("cue"), candidate.get("tag"),
-                    candidate.get("content"), memory_state,
-                )
-        _, visible_contents = cue_relation_state(
+        relation_state, _ = cue_relation_state(
             candidate.get("cue"), candidate.get("tag"),
             candidate.get("content"), memory_state,
         )
-        relation_contents = list(relation_contents or visible_contents)
-        if relation_state == "EXACT_CUE_TAG_CONTENT" and not relation_contents:
-            relation_contents = [str(candidate.get("content") or "")]
-    elif operation == "WRITE_TAG_CONTENT":
-        relation_state = candidate.get("relation_state")
-        relation_contents = candidate.get("relation_content_candidates")
-        if relation_state not in TAG_CONTENT_RELATION_STATES:
-            relation_state, relation_contents = tag_content_relation_state(
-                candidate.get("tag"), candidate.get("content"), memory_state
+    elif operation in {"WRITE_CONTENT", "WRITE_TAG_CONTENT"}:
+        relation_state, _ = content_relation_state(
+            candidate.get("tag"), candidate.get("content"), memory_state
+        )
+        migrated["operation"] = "WRITE_CONTENT"
+        if migrated.get("case_id"):
+            migrated["case_id"] = str(migrated["case_id"]).replace(
+                "WRITE_TAG_CONTENT", "WRITE_CONTENT"
             )
-            if candidate.get("tag_content_exact_exists"):
-                relation_state = "EXACT_TAG_CONTENT"
-        relation_contents = list(relation_contents or [])
-        if relation_state == "EXACT_TAG_CONTENT" and not relation_contents:
-            relation_contents = [str(candidate.get("content") or "")]
+        if migrated.get("pair_id"):
+            migrated["pair_id"] = str(migrated["pair_id"]).replace(
+                "WRITE_TAG_CONTENT", "WRITE_CONTENT"
+            )
     else:
         raise ValueError(f"unsupported operation {operation!r}")
 
-    base["relation_state"] = relation_state
-    base["relation_content_candidates"] = list(dict.fromkeys(
-        " ".join(str(value or "").split())
-        for value in relation_contents
-        if str(value or "").strip()
-    ))
     migrated["schema_version"] = SCHEMA_VERSION
     migrated["candidate"] = base
+    migrated["auxiliary_targets"] = {"relation_state": relation_state}
     return migrated
 
 

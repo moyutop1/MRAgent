@@ -7,6 +7,7 @@ from pathlib import Path
 from utility.write_lifecycle_data import (
     FACTOR_NAMES,
     attach_train_weights,
+    assign_conversation_splits,
     build_judge_groups,
     expand_judged_groups,
     inverse_frequency_weights,
@@ -126,7 +127,7 @@ class WriteLifecycleDataTests(unittest.TestCase):
             "memory_id" not in item for item in payload["memory_state"]
         ))
 
-    def test_exact_cue_and_cue_tag_graph_features_use_precommit_state(self):
+    def test_relation_targets_use_visible_topk_but_are_hidden_from_inputs(self):
         events = load_sample_events(self.dataset, self.baseline, "conv-1")
         natural = [
             group for group in build_judge_groups(
@@ -134,19 +135,20 @@ class WriteLifecycleDataTests(unittest.TestCase):
             )
             if group["state_variant"] == "natural"
         ]
-        first = natural[0]["proposal"]["cue_graph_features"]
+        first = natural[0]["auxiliary_targets"]["cue_relation_states"]
         self.assertTrue(all(
-            item["relation_state"] == "CUE_ABSENT" for item in first
+            item == "NO_CUE_MATCH_IN_TOPK" for item in first
         ))
-        second = natural[1]["proposal"]["cue_graph_features"]
-        cue_b = next(item for item in second if item["cue"] == "B")
-        self.assertEqual(cue_b["relation_state"], "CUE_ABSENT")
-        third = natural[2]["proposal"]["cue_graph_features"]
-        cue_a = next(item for item in third if item["cue"] == "A")
+        second = natural[1]["auxiliary_targets"]["cue_relation_states"]
+        cue_b = second[natural[1]["proposal"]["cues"].index("B")]
+        self.assertEqual(cue_b, "NO_CUE_MATCH_IN_TOPK")
+        third = natural[2]["auxiliary_targets"]["cue_relation_states"]
+        cue_a = third[natural[2]["proposal"]["cues"].index("A")]
         self.assertEqual(
-            cue_a["relation_state"], "CUE_PRESENT_TAG_ABSENT"
+            cue_a, "CUE_MATCH_TAG_UNSEEN_IN_TOPK"
         )
-        self.assertNotIn("cue_degree", cue_a)
+        self.assertNotIn("auxiliary_targets", public_judge_payload(natural[2]))
+        self.assertNotIn("relation_state", natural[2]["proposal"])
 
     def test_judgment_expands_cues_then_atomic_tag_content(self):
         events = load_sample_events(self.dataset, self.baseline, "conv-1")
@@ -158,7 +160,7 @@ class WriteLifecycleDataTests(unittest.TestCase):
                 {"cue_index": 0, **score(0.25)},
                 {"cue_index": 1, **score(-0.10)},
             ],
-            "tag_content_decision": score(0.50),
+            "content_decision": score(0.50),
         }
         group["judge_model"] = "fake"
         group["judge_provider"] = "fake-provider"
@@ -179,11 +181,12 @@ class WriteLifecycleDataTests(unittest.TestCase):
         tag_row = next(
             row for row in rows
             if row["sample_id"] == "conv-1"
-            and row["operation"] == "WRITE_TAG_CONTENT"
+            and row["operation"] == "WRITE_CONTENT"
         )
         self.assertNotIn("accepted_cues", tag_row["candidate"])
         self.assertEqual(
-            tag_row["candidate"]["relation_state"], "TAG_ABSENT"
+            tag_row["auxiliary_targets"]["relation_state"],
+            "NO_TAG_NO_CONTENT_IN_TOPK",
         )
         self.assertEqual(tag_row["label"], 1)
         self.assertEqual(tag_row["judge_policy_version"], "paired-v3-test")
@@ -202,22 +205,20 @@ class WriteLifecycleDataTests(unittest.TestCase):
             "tag": duplicate["proposal"]["tag"],
             "content": duplicate["proposal"]["content"],
         }]
-        duplicate["proposal"]["tag_content_relation_state"] = (
-            "EXACT_TAG_CONTENT"
-        )
-        duplicate["proposal"]["tag_content_relation_candidates"] = [
-            duplicate["proposal"]["content"]
-        ]
+        duplicate["auxiliary_targets"] = {
+            "cue_relation_states": duplicate["auxiliary_targets"]["cue_relation_states"],
+            "content_relation_state": "TAG_CONTENT_MATCH_IN_TOPK",
+        }
         duplicate_rows = expand_judged_groups(
             [duplicate], evaluation_only=True
         )
         duplicate_tag = next(
             row for row in duplicate_rows
-            if row["operation"] == "WRITE_TAG_CONTENT"
+            if row["operation"] == "WRITE_CONTENT"
         )
         self.assertEqual(
-            duplicate_tag["candidate"]["relation_state"],
-            "EXACT_TAG_CONTENT",
+            duplicate_tag["auxiliary_targets"]["relation_state"],
+            "TAG_CONTENT_MATCH_IN_TOPK",
         )
         rows[0]["split"] = "train"
         weights = attach_train_weights(rows)
@@ -234,9 +235,9 @@ class WriteLifecycleDataTests(unittest.TestCase):
                 {"cue_index": index, **score(0.2)}
                 for index in range(len(group["proposal"]["cues"]))
             ],
-            "tag_content_decision": score(0.2),
+            "content_decision": score(0.2),
         }
-        del bad["tag_content_decision"]["scores"][FACTOR_NAMES[0]]
+        del bad["content_decision"]["scores"][FACTOR_NAMES[0]]
         with self.assertRaisesRegex(ValueError, "must contain exactly"):
             validate_judgment(group, bad)
 
@@ -250,7 +251,7 @@ class WriteLifecycleDataTests(unittest.TestCase):
                 {"cue_index": index, **score(0.2)}
                 for index in range(len(group["proposal"]["cues"]))
             ],
-            "tag_content_decision": score(0.3),
+            "content_decision": score(0.3),
         }
         rows = expand_judged_groups([group], all_train=True)
         self.assertTrue(rows)
@@ -266,7 +267,7 @@ class WriteLifecycleDataTests(unittest.TestCase):
                 {"cue_index": index, **score(0.2)}
                 for index in range(len(group["proposal"]["cues"]))
             ],
-            "tag_content_decision": score(0.3),
+            "content_decision": score(0.3),
         }
         rows = expand_judged_groups([group], evaluation_only=True)
         self.assertTrue(rows)
@@ -275,6 +276,23 @@ class WriteLifecycleDataTests(unittest.TestCase):
     def test_split_modes_are_mutually_exclusive(self):
         with self.assertRaisesRegex(ValueError, "select exactly one"):
             expand_judged_groups([], all_train=True, evaluation_only=True)
+
+    def test_conversation_manifest_requires_mixed_disjoint_train_and_test(self):
+        rows = [{"sample_id": f"conv-{index}"} for index in range(1, 5)]
+        assign_conversation_splits(rows, {
+            "train": ["conv-1", "conv-2"],
+            "test": ["conv-3", "conv-4"],
+            "validation": [],
+        })
+        self.assertEqual([row["split"] for row in rows], [
+            "train", "train", "test", "test",
+        ])
+        with self.assertRaisesRegex(ValueError, "leakage"):
+            assign_conversation_splits(rows, {
+                "train": ["conv-1", "conv-2"],
+                "test": ["conv-2", "conv-3"],
+                "validation": ["conv-4"],
+            })
 
     def test_state_aware_weights_upweight_rare_state_label_cells(self):
         rows = [
@@ -324,9 +342,11 @@ class WriteLifecycleDataTests(unittest.TestCase):
         self.assertEqual(migrated["delta_utility"], 0.3)
         self.assertEqual(migrated["label"], 1)
         self.assertEqual(
-            migrated["candidate"]["relation_state"],
-            "TAG_PRESENT_NEW_CONTENT",
+            migrated["auxiliary_targets"]["relation_state"],
+            "TAG_MATCH_NEW_CONTENT_IN_TOPK",
         )
+        self.assertEqual(migrated["operation"], "WRITE_CONTENT")
+        self.assertNotIn("relation_state", migrated["candidate"])
         self.assertNotIn("accepted_cues", migrated["candidate"])
         self.assertNotIn(
             "accepted_cue_graph_features", migrated["candidate"]

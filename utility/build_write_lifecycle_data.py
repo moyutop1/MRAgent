@@ -65,9 +65,42 @@ def parse_json_object(text: str) -> dict:
     return parsed
 
 
+def load_split_manifest(path: str | Path) -> dict[str, list[str]]:
+    with Path(path).open(encoding="utf-8-sig") as source:
+        value = json.load(source)
+    if not isinstance(value, dict):
+        raise ValueError("split manifest must be a JSON object")
+    result = {}
+    for split in ("train", "validation", "test"):
+        samples = value.get(f"{split}_samples", value.get(split, []))
+        if not isinstance(samples, list) or any(
+            not isinstance(item, str) or not item for item in samples
+        ):
+            raise ValueError(f"{split}_samples must be a list of sample ids")
+        result[split] = samples
+    if len(result["train"]) < 2 or len(result["test"]) < 2:
+        raise ValueError("train and test must each contain at least two conversations")
+    owners = {}
+    for split, samples in result.items():
+        for sample in samples:
+            if sample in owners:
+                raise ValueError(
+                    f"conversation leakage: {sample} appears in {owners[sample]} "
+                    f"and {split}"
+                )
+            owners[sample] = split
+    return result
+
+
 def command_prepare(args: argparse.Namespace) -> int:
+    samples = args.samples
+    if args.split_manifest:
+        manifest = load_split_manifest(args.split_manifest)
+        samples = list(dict.fromkeys(
+            manifest["train"] + manifest["validation"] + manifest["test"]
+        ))
     events_by_sample = {}
-    for sample_id in args.samples:
+    for sample_id in samples:
         events_by_sample[sample_id] = load_sample_events(
             args.dataset, args.baseline_dir, sample_id
         )
@@ -238,6 +271,10 @@ def command_finalize(args: argparse.Namespace) -> int:
         validation_fraction=args.validation_fraction,
         all_train=args.all_train,
         evaluation_only=args.evaluation_only,
+        split_samples=(
+            load_split_manifest(args.split_manifest)
+            if args.split_manifest else None
+        ),
     )
     if args.evaluation_only:
         for row in rows:
@@ -269,7 +306,14 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument(
         "--baseline-dir", default="data/locomo/MRAgent_baseline"
     )
-    prepare.add_argument("--samples", nargs="+", default=["conv-26", "conv-41"])
+    prepare_source = prepare.add_mutually_exclusive_group()
+    prepare_source.add_argument(
+        "--samples", nargs="+", default=["conv-26", "conv-41"]
+    )
+    prepare_source.add_argument(
+        "--split-manifest",
+        help="Load the union of disjoint whole-conversation split lists.",
+    )
     prepare.add_argument(
         "--output", default="data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz"
     )
@@ -313,6 +357,13 @@ def build_parser() -> argparse.ArgumentParser:
     split.add_argument(
         "--all-train", action="store_true",
         help="Mix every sample into train; create no validation or test rows.",
+    )
+    split.add_argument(
+        "--split-manifest",
+        help=(
+            "JSON with disjoint train_samples/validation_samples/test_samples; "
+            "train and test must each contain at least two conversations."
+        ),
     )
     split.add_argument(
         "--evaluation-only", action="store_true",

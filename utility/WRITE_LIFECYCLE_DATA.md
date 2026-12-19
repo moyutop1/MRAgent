@@ -1,14 +1,83 @@
 # Lifecycle WRITE data pipeline
 
-This pipeline builds two WRITE operation types from the MRAgent baseline logs:
+This pipeline builds two WRITE operation types from complete MRAgent
+Cue--Tag--Content graphs:
 
 - `WRITE_CUE`: add one Cue relation to the proposed `(Tag, Content)` package.
-- `WRITE_TAG_CONTENT`: commit Tag+Content atomically, conditioned on the Cue
-  relations accepted in the same judge response.
+- `WRITE_CONTENT`: commit Content with its Tag atomically and independently of
+  Cue decisions.
 
 Both operations receive the same seven factor scores and a signed marginal
 utility. The operation name is structured routing metadata; it is not text and
 does not require an operation embedding.
+
+## Current v6 mixed-conversation protocol
+
+The runtime evaluator sees only SOURCE/time, the candidate, and the retrieved
+Cue--Tag--Content Top-K. Relation states are deterministic auxiliary targets;
+they are never candidate fields, structural one-hots, or other model inputs.
+The shared model predicts signed delta, seven factors, and relation-state
+logits. KEEP/DROP remains derived only from `delta_utility > 0`.
+
+Use `utility/locomo_write_lifecycle_split_v6.json`. It assigns whole
+conversations with no overlap: six train, two validation (including the
+already-used `conv-42`), and two untouched test conversations. Both train and
+test contain multiple conversations. Never random-split rows or sessions from
+one conversation across these sets.
+
+The repository currently contains complete graphs only for `conv-26`,
+`conv-41`, and `conv-42`. Generate the seven missing graphs before preparing
+the final dataset:
+
+```bash
+python -m utility.build_locomo_baseline_graphs \
+  --model deepseek-chat \
+  --samples conv-30 conv-43 conv-44 conv-47 conv-48 conv-49 conv-50
+```
+
+Then prepare and paired-judge the full manifest:
+
+```bash
+python -m utility.build_write_lifecycle_data prepare \
+  --split-manifest utility/locomo_write_lifecycle_split_v6.json \
+  --output data/utility/write_lifecycle/locomo_mixed_groups_v6.jsonl.gz
+
+python -m utility.rejudge_write_lifecycle_pairs \
+  --input data/utility/write_lifecycle/locomo_mixed_groups_v6.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_mixed_judged_v6_deepseek.jsonl \
+  --provider deepseek --model deepseek-chat --workers 2 \
+  --continue-on-error
+
+python -m utility.build_write_lifecycle_data finalize \
+  --input data/utility/write_lifecycle/locomo_mixed_judged_v6_deepseek.jsonl \
+  --prepared-input data/utility/write_lifecycle/locomo_mixed_groups_v6.jsonl.gz \
+  --output data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
+  --split-manifest utility/locomo_write_lifecycle_split_v6.json \
+  --balance-mode operation-state-label
+```
+
+Encode train, validation, and test as separate pure-split bundles. Reuse the
+same cache path so identical text embeddings are not requested twice:
+
+```bash
+python -m utility.encode_write_lifecycle_data \
+  --input data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
+  --split train --output data/utility/write_lifecycle/locomo_mixed_train_v6.pt \
+  --cache data/utility/write_lifecycle/locomo_mixed_v6.embeddings.pt
+
+python -m utility.encode_write_lifecycle_data \
+  --input data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
+  --split validation --output data/utility/write_lifecycle/locomo_mixed_validation_v6.pt \
+  --cache data/utility/write_lifecycle/locomo_mixed_v6.embeddings.pt
+
+python -m utility.encode_write_lifecycle_data \
+  --input data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
+  --split test --output data/utility/write_lifecycle/locomo_mixed_test_v6.pt \
+  --cache data/utility/write_lifecycle/locomo_mixed_v6.embeddings.pt
+```
+
+The older sections below document historical v2--v5 experiments and should
+not be used to construct v6.
 
 ## 1. Prepare judge groups
 

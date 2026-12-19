@@ -20,35 +20,35 @@ from utility.build_write_lifecycle_data import make_client, parse_json_object
 from utility.write_lifecycle_data import (
     CUE_RELATION_STATES,
     FACTOR_NAMES,
-    cue_relation_state_from_features,
+    cue_relation_state,
+    content_relation_state,
     normalized_text,
     read_jsonl,
     validate_judgment,
 )
 
 
-JUDGE_POLICY_VERSION = "write-lifecycle-paired-judge-v4-independent-atomic"
+JUDGE_POLICY_VERSION = "write-lifecycle-paired-judge-v5-observed-topk"
 POLICY_INSTRUCTIONS = """You label operation-level signed marginal utility for
 one unchanged WRITE proposal under two different pre-commit memory-set states.
 Judge both states together so that state-dependent changes are deliberate.
 
 The operation semantics are fixed:
 - WRITE_CUE adds one Cue -> (Tag, Content) relation.
-- WRITE_TAG_CONTENT commits Tag+Content atomically and is judged independently
+- WRITE_CONTENT commits Content with its Tag atomically and is judged independently
   of how many Cue proposals are accepted or rejected.
 - KEEP iff delta_utility > 0. DROP iff delta_utility <= 0.
 
 Mandatory invariants:
 1. Grounding depends only on SOURCE and the unchanged proposal. MEMORY_STATE is
    never evidence that an unsupported proposal is grounded. The grounding score
-   for each corresponding Cue and for Tag+Content must be identical across the
+   for each corresponding Cue and for Content must be identical across the
    two states.
 2. Grounded or semantically salient is not enough for KEEP. Positive utility
    requires genuine additional set quality after storage/retrieval cost.
-3. If relation_state is EXACT_CUE_TAG_CONTENT, that exact Cue -> (Tag, Content)
-   relation already exists. Its Cue delta must be <= 0.
-4. If tag_content_relation_state is EXACT_TAG_CONTENT, the Tag+Content delta
-   must be <= 0.
+3. Infer relation coverage only from each supplied retrieved MEMORY_STATE. If
+   an exact Cue -> (Tag, Content) relation is visible, its Cue delta must be <= 0.
+4. If an exact Tag+Content pair is visible, the Content delta must be <= 0.
 5. Words such as minimal, negligible, redundant, duplicate, already present,
    or adds no retrieval value imply delta <= 0. Do not encode them as +0.02 or
    +0.05 merely because the proposal is grounded.
@@ -68,7 +68,7 @@ delta_utility is in [-1,1] with two-decimal precision.
 Calibration anchors:
 - A first, grounded, specific retrieval Cue absent from the graph can be
   positive when it adds useful access.
-- An exact duplicate Cue relation or exact duplicate Tag+Content is nonpositive.
+- An exact duplicate Cue relation or exact duplicate Content relation is nonpositive.
 - A generic Cue described as adding little value is nonpositive.
 - A Cue invented by rewrite/keyword extraction but absent from SOURCE is
   nonpositive even if MEMORY_STATE contains a synthetic copy of it.
@@ -98,24 +98,12 @@ def paired_public_payload(natural: Mapping, counterfactual: Mapping) -> dict:
         "proposal": {key: natural_proposal.get(key) for key in common_fields},
         "states": {
             "natural": {
-                "cue_graph_features": natural_proposal.get("cue_graph_features") or [],
-                "tag_content_relation_state": natural_proposal.get(
-                    "tag_content_relation_state"
-                ),
                 "memory_state": _without_memory_ids(natural.get("memory_state") or []),
-                "state_summary": natural["state_summary"],
             },
             "counterfactual": {
-                "cue_graph_features": (
-                    counter_proposal.get("cue_graph_features") or []
-                ),
-                "tag_content_relation_state": counter_proposal.get(
-                    "tag_content_relation_state"
-                ),
                 "memory_state": _without_memory_ids(
                     counterfactual.get("memory_state") or []
                 ),
-                "state_summary": counterfactual["state_summary"],
             },
         },
     }
@@ -144,13 +132,13 @@ input order for each state:
   "natural": {{
     "cue_decisions": [{{"cue_index": 0, "scores": {{{factor_shape}}},
       "delta_utility": 0.00, "reason": "one short sentence"}}],
-    "tag_content_decision": {{"scores": {{{factor_shape}}},
+    "content_decision": {{"scores": {{{factor_shape}}},
       "delta_utility": 0.00, "reason": "one short sentence"}}
   }},
   "counterfactual": {{
     "cue_decisions": [{{"cue_index": 0, "scores": {{{factor_shape}}},
       "delta_utility": 0.00, "reason": "one short sentence"}}],
-    "tag_content_decision": {{"scores": {{{factor_shape}}},
+    "content_decision": {{"scores": {{{factor_shape}}},
       "delta_utility": 0.00, "reason": "one short sentence"}}
   }}
 }}
@@ -160,17 +148,13 @@ INPUT:
 """
 
 
-def _contains_exact_tag_content(group: Mapping) -> bool:
+def _contains_exact_content(group: Mapping) -> bool:
     proposal = group["proposal"]
-    if proposal.get("tag_content_relation_state") == "EXACT_TAG_CONTENT":
-        return True
-    tag = normalized_text(proposal.get("tag"))
-    content = normalized_text(proposal.get("content"))
-    return any(
-        normalized_text(item.get("tag")) == tag
-        and normalized_text(item.get("content")) == content
-        for item in group.get("memory_state") or []
+    state, _ = content_relation_state(
+        proposal.get("tag"), proposal.get("content"),
+        group.get("memory_state") or [],
     )
+    return state == "TAG_CONTENT_MATCH_IN_TOPK"
 
 
 _NONPOSITIVE_REASON_PATTERNS = tuple(
@@ -236,34 +220,37 @@ def validate_paired_judgment(
         if left["scores"]["grounding"] != right["scores"]["grounding"]:
             raise ValueError(f"Cue {index} grounding changed across memory states")
     if (
-        result["natural"]["tag_content_decision"]["scores"]["grounding"]
-        != result["counterfactual"]["tag_content_decision"]["scores"]["grounding"]
+        result["natural"]["content_decision"]["scores"]["grounding"]
+        != result["counterfactual"]["content_decision"]["scores"]["grounding"]
     ):
-        raise ValueError("Tag+Content grounding changed across memory states")
+        raise ValueError("Content grounding changed across memory states")
 
     for role, group in (("natural", natural), ("counterfactual", counterfactual)):
-        graph_features = group["proposal"].get("cue_graph_features") or []
-        for index, (features, decision) in enumerate(zip(
-            graph_features, result[role]["cue_decisions"]
+        proposal = group["proposal"]
+        for index, (cue, decision) in enumerate(zip(
+            proposal.get("cues") or [], result[role]["cue_decisions"]
         )):
-            relation_state = cue_relation_state_from_features(features)
+            relation_state, _ = cue_relation_state(
+                cue, proposal.get("tag"), proposal.get("content"),
+                group.get("memory_state") or [],
+            )
             if relation_state not in CUE_RELATION_STATES:
                 raise ValueError(
                     f"{role} Cue {index} has invalid relation state "
                     f"{relation_state!r}"
                 )
-            exact_relation = relation_state == "EXACT_CUE_TAG_CONTENT"
+            exact_relation = relation_state == "CUE_TAG_CONTENT_MATCH_IN_TOPK"
             if exact_relation and decision["delta_utility"] > 0:
                 raise ValueError(
                     f"{role} Cue {index} gives positive delta to an exact relation"
                 )
             _validate_positive_decision(decision, f"{role} Cue {index}")
-        tag_content = result[role]["tag_content_decision"]
-        if _contains_exact_tag_content(group) and tag_content["delta_utility"] > 0:
+        content = result[role]["content_decision"]
+        if _contains_exact_content(group) and content["delta_utility"] > 0:
             raise ValueError(
-                f"{role} Tag+Content gives positive delta to an exact duplicate"
+                f"{role} Content gives positive delta to an exact duplicate"
             )
-        _validate_positive_decision(tag_content, f"{role} Tag+Content")
+        _validate_positive_decision(content, f"{role} Content")
     return result
 
 
@@ -279,6 +266,8 @@ def build_pairs(groups: Sequence[Mapping]) -> list[tuple[dict, dict]]:
             "covering_omission",
             "cue_tag_saturation",
             "hard_distractor",
+            "content_retag",
+            "content_cross_pair",
         }:
             role = "counterfactual"
         else:

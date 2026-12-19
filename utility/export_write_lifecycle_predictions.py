@@ -20,7 +20,8 @@ from utility.write_lifecycle_training import IndexedLifecycleDataset, collate_li
 
 def validate_compatibility(bundle: dict, checkpoint: dict) -> None:
     if checkpoint.get("schema_version") not in {
-        "write-lifecycle-checkpoint-v1", "write-lifecycle-checkpoint-v2"
+        "write-lifecycle-checkpoint-v1", "write-lifecycle-checkpoint-v2",
+        "write-lifecycle-checkpoint-v3",
     }:
         raise ValueError(
             f"unsupported checkpoint schema {checkpoint.get('schema_version')!r}"
@@ -35,6 +36,10 @@ def validate_compatibility(bundle: dict, checkpoint: dict) -> None:
         raise ValueError("checkpoint and data use different factor names/order")
     if dict(checkpoint.get("operation_ids") or {}) != dict(bundle["operation_ids"]):
         raise ValueError("checkpoint and data use different operation ids")
+    if dict(checkpoint.get("relation_state_ids") or {}) != dict(
+        bundle.get("relation_state_ids") or {}
+    ):
+        raise ValueError("checkpoint and data use different relation-state ids")
     checkpoint_structural = checkpoint.get("structural_feature_names")
     if checkpoint_structural is not None and list(checkpoint_structural) != list(
         bundle.get("structural_feature_names") or []

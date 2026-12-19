@@ -11,7 +11,9 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import Dataset, Sampler
 
-from utility.write_lifecycle_encoding import ENCODING_SCHEMA_VERSION, OPERATION_NAMES
+from utility.write_lifecycle_encoding import (
+    ENCODING_SCHEMA_VERSION, OPERATION_NAMES, RELATION_STATE_IDS,
+)
 
 
 class IndexedLifecycleDataset(Dataset):
@@ -62,6 +64,7 @@ class IndexedLifecycleDataset(Dataset):
             ),
             "operation": int(record["operation"]),
             "factor_targets": torch.tensor(record["factor_targets"], dtype=torch.float32),
+            "relation_state_target": int(record["relation_state_target"]),
             "delta_target": float(record["delta_target"]),
             "label": float(record["label"]),
             "sample_weight": float(record["sample_weight"]),
@@ -131,6 +134,9 @@ def collate_lifecycle(batch: Sequence[dict]) -> dict:
     result.update({
         "operation": torch.tensor([item["operation"] for item in batch], dtype=torch.long),
         "factor_targets": torch.stack([item["factor_targets"] for item in batch]),
+        "relation_state_target": torch.tensor(
+            [item["relation_state_target"] for item in batch], dtype=torch.long
+        ),
         "delta_target": torch.tensor([item["delta_target"] for item in batch]),
         "label": torch.tensor([item["label"] for item in batch]),
         "sample_weight": torch.tensor([item["sample_weight"] for item in batch]),
@@ -172,6 +178,7 @@ def lifecycle_loss(
     sign_weight: float,
     delta_weight: float,
     factor_weight: float,
+    relation_weight: float = 0.25,
     pair_weight: float = 1.0,
     pair_direction_weight: float = 0.25,
     pair_margin: float = 0.05,
@@ -197,10 +204,15 @@ def lifecycle_loss(
     factors = F.smooth_l1_loss(
         outputs["factor_scores"], batch["factor_targets"], reduction="none"
     ).mean(dim=1)
+    relation = F.cross_entropy(
+        outputs["relation_logits"], batch["relation_state_target"],
+        reduction="none",
+    )
     per_example = (
         sign_weight * sign
         + delta_weight * delta
         + factor_weight * factors
+        + relation_weight * relation
     )
     weights = batch["sample_weight"]
     pointwise = (per_example * weights).sum() / weights.sum().clamp_min(1e-8)
@@ -245,6 +257,7 @@ def lifecycle_loss(
         "sign": float(sign.mean().detach()),
         "delta": float(delta.mean().detach()),
         "factors": float(factors.mean().detach()),
+        "relation": float(relation.mean().detach()),
         "pair": float(pair.detach()),
         "pair_regression": float(pair_regression.detach()),
         "pair_direction": float(pair_direction.detach()),
@@ -308,6 +321,20 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
         for row in rows
         for prediction, target in zip(row["factor_predictions"], row["factor_targets"])
     ) / (len(rows) * len(factor_names))
+    metrics["relation_state_accuracy"] = sum(
+        row["relation_state_prediction"] == row["relation_state_target"]
+        for row in rows
+    ) / len(rows)
+    state_names = {value: key for key, value in RELATION_STATE_IDS.items()}
+    metrics["by_relation_state"] = {}
+    for target in sorted({row["relation_state_target"] for row in rows}):
+        selected = [row for row in rows if row["relation_state_target"] == target]
+        metrics["by_relation_state"][state_names[target]] = {
+            "count": len(selected),
+            "recall": sum(
+                row["relation_state_prediction"] == target for row in selected
+            ) / len(selected),
+        }
     for index, name in enumerate(factor_names):
         metrics[f"factor_mae_{name}"] = sum(
             abs(row["factor_predictions"][index] - row["factor_targets"][index])

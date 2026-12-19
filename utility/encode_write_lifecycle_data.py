@@ -152,6 +152,10 @@ def main() -> int:
     parser.add_argument("--weight-cap", type=float, default=5.0)
     parser.add_argument("--storage-dtype", choices=("float16", "float32"), default="float16")
     parser.add_argument("--neighbor-k", type=int, default=8)
+    parser.add_argument(
+        "--split", choices=("train", "validation", "test"),
+        help="Encode only this conversation-disjoint finalized split.",
+    )
     args = parser.parse_args()
     if args.batch_size < 1 or args.cache_every < 1 or args.neighbor_k < 1:
         raise ValueError("batch-size, cache-every, and neighbor-k must be positive")
@@ -181,6 +185,8 @@ def main() -> int:
     texts = []
     text_to_index = {}
     for count, row in enumerate(iter_jsonl(args.input), start=1):
+        if args.split and row.get("split") != args.split:
+            continue
         structured = structured_text_record(row)
         records.append(compact_structured_record(structured, texts, text_to_index))
         if count % 1000 == 0:

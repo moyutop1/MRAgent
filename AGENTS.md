@@ -55,11 +55,12 @@ claims; show the complete metrics to the user before starting stage 2.
 
 ## Current WRITE atomic-operation semantics
 
-- `WRITE_CUE` and `WRITE_TAG_CONTENT` are independent candidate operations
-  against the same pre-commit memory state. Tag+Content must not consume Cue
+- `WRITE_CUE` and `WRITE_CONTENT` are independent candidate operations
+  against the same pre-commit retrieved Top-K state. Content must not consume Cue
   acceptance outcomes, counts, or ratios.
-- Graph topology is represented categorically, not by degree/edge/count
-  proxies. Cue uses four states from absent Cue through exact full relation;
-  Tag+Content uses three states from absent Tag through exact atomic duplicate.
-- Same-relation Content embedding similarity remains continuous evidence for
-  semantic redundancy. It does not define a new KEEP threshold.
+- The evaluator input is SOURCE/time, the candidate, and retrieved
+  Cue--Tag--Content Top-K records. Categorical relation state is an auxiliary
+  prediction target only; never feed its gold value or one-hot encoding into
+  the model.
+- Train, validation, and test must be split by whole conversation. Each train
+  and test split must contain at least two conversations, with no overlap.

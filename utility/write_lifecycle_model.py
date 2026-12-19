@@ -43,7 +43,7 @@ class MaskedAttentionBlock(nn.Module):
 
 
 class LifecycleUtilityModel(nn.Module):
-    """One shared scorer for WRITE_CUE and WRITE_TAG_CONTENT.
+    """One shared scorer for WRITE_CUE and WRITE_CONTENT.
 
     ``operation`` performs explicit, parameter-free dispatch.  Both routes use
     exactly the same projection, attention blocks, factor head, and signed
@@ -60,6 +60,8 @@ class LifecycleUtilityModel(nn.Module):
         num_heads: int = 6,
         dropout: float = 0.1,
         structural_dim: int = 0,
+        relation_state_count: int = 9,
+        cue_relation_state_count: int = 4,
     ):
         super().__init__()
         if hidden_dim % num_heads:
@@ -70,6 +72,8 @@ class LifecycleUtilityModel(nn.Module):
         self.num_heads = num_heads
         self.dropout = dropout
         self.structural_dim = structural_dim
+        self.relation_state_count = relation_state_count
+        self.cue_relation_state_count = cue_relation_state_count
         self.input_projection = nn.Linear(input_dim, hidden_dim)
         self.empty_support = nn.Parameter(torch.zeros(1, 1, hidden_dim))
         self.empty_state = nn.Parameter(torch.zeros(1, 1, hidden_dim))
@@ -99,6 +103,7 @@ class LifecycleUtilityModel(nn.Module):
         )
         self.factor_head = nn.Linear(hidden_dim, factor_count)
         self.utility_head = nn.Linear(hidden_dim, 1)
+        self.relation_head = nn.Linear(hidden_dim, relation_state_count)
 
     def _project(self, value: torch.Tensor) -> torch.Tensor:
         return F.layer_norm(
@@ -142,7 +147,7 @@ class LifecycleUtilityModel(nn.Module):
         neighbor: torch.Tensor,
         neighbor_mask: torch.Tensor,
         structural_features: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         query = self._project(query)
         support = self._project(support)
         state = self._project(state)
@@ -181,7 +186,8 @@ class LifecycleUtilityModel(nn.Module):
         factor_scores = torch.sigmoid(self.factor_head(latent))
         utility_logit = self.utility_head(latent).squeeze(-1)
         delta_utility = torch.tanh(utility_logit)
-        return factor_scores, utility_logit, delta_utility
+        relation_logits = self.relation_head(latent)
+        return factor_scores, utility_logit, delta_utility, relation_logits
 
     def forward(
         self,
@@ -207,6 +213,7 @@ class LifecycleUtilityModel(nn.Module):
         route_factors = []
         route_logits = []
         route_deltas = []
+        route_relations = []
         # Explicit dispatch makes operation part of the computation while both
         # routes call the exact same learned function.
         for route in (0, 1):
@@ -230,6 +237,14 @@ class LifecycleUtilityModel(nn.Module):
             route_factors.append(route_outputs[0])
             route_logits.append(route_outputs[1])
             route_deltas.append(route_outputs[2])
+            relation_logits = route_outputs[3]
+            # Parameter-free route mask: Cue and Content use disjoint state
+            # vocabularies while sharing the same learned auxiliary head.
+            if route == 0:
+                relation_logits[:, self.cue_relation_state_count:] = -1e4
+            else:
+                relation_logits[:, :self.cue_relation_state_count] = -1e4
+            route_relations.append(relation_logits)
         # Concatenate route batches and restore the caller's original order.
         # This remains fully differentiable, unlike assigning into detached
         # preallocated output tensors.
@@ -239,6 +254,7 @@ class LifecycleUtilityModel(nn.Module):
             "factor_scores": torch.cat(route_factors).index_select(0, inverse),
             "utility_logit": torch.cat(route_logits).index_select(0, inverse),
             "delta_utility": torch.cat(route_deltas).index_select(0, inverse),
+            "relation_logits": torch.cat(route_relations).index_select(0, inverse),
         }
 
     def checkpoint_config(self) -> dict:
@@ -249,4 +265,6 @@ class LifecycleUtilityModel(nn.Module):
             "num_heads": self.num_heads,
             "dropout": self.dropout,
             "structural_dim": self.structural_dim,
+            "relation_state_count": self.relation_state_count,
+            "cue_relation_state_count": self.cue_relation_state_count,
         }

@@ -75,6 +75,10 @@ python -m utility.encode_write_lifecycle_data \
   --cache data/utility/write_lifecycle/locomo_mixed_v6.embeddings.pt
 ```
 
+Train with the pure train bundle and use only the validation bundle for
+checkpoint selection. The untouched test bundle is evaluated after training;
+it must never be passed as `--development-data`.
+
 The older sections below document historical v2--v5 experiments and should
 not be used to construct v6.
 

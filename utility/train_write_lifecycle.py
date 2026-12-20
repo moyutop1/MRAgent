@@ -113,8 +113,14 @@ def development_selection_key(metrics: dict) -> tuple:
 
 
 def validate_development_bundle(train_bundle: dict, development_bundle: dict) -> None:
-    if any(record.get("split") != "test" for record in development_bundle["records"]):
-        raise ValueError("development-data must contain only split=test records")
+    development_splits = {
+        record.get("split") for record in development_bundle["records"]
+    }
+    if development_splits not in ({"validation"}, {"test"}):
+        raise ValueError(
+            "development-data must contain one pure validation split "
+            f"(legacy split=test is also accepted); found {development_splits}"
+        )
     train_samples = {record["sample_id"] for record in train_bundle["records"]}
     development_samples = {
         record["sample_id"] for record in development_bundle["records"]

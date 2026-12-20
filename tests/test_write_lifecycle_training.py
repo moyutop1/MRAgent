@@ -9,7 +9,9 @@ try:
     from utility.evaluate_write_lifecycle_checkpoints import (
         validate_evaluation_scope,
     )
-    from utility.train_write_lifecycle import development_selection_key
+    from utility.train_write_lifecycle import (
+        development_selection_key, validate_development_bundle,
+    )
     from utility.write_lifecycle_encoding import build_bundle
     from utility.write_lifecycle_model import LifecycleUtilityModel
     from utility.write_lifecycle_training import (
@@ -311,6 +313,29 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             development_selection_key(metrics(0.75)),
             development_selection_key(metrics(0.55)),
         )
+
+    def test_development_bundle_accepts_pure_validation_without_leakage(self):
+        common = {
+            "embedding_provider": "fake",
+            "embedding_model": "fake",
+            "input_dim": 22,
+            "factor_names": list(FACTOR_NAMES),
+            "operation_ids": {"WRITE_CUE": 0, "WRITE_CONTENT": 1},
+            "structural_feature_names": [],
+            "structural_dim": 0,
+        }
+        train = {
+            **common,
+            "records": [{"sample_id": "conv-26", "split": "train"}],
+        }
+        development = {
+            **common,
+            "records": [{"sample_id": "conv-42", "split": "validation"}],
+        }
+        validate_development_bundle(train, development)
+        development["records"][0]["sample_id"] = "conv-26"
+        with self.assertRaisesRegex(ValueError, "leakage"):
+            validate_development_bundle(train, development)
 
 
 if __name__ == "__main__":

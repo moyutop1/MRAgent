@@ -25,9 +25,8 @@ already-used `conv-42`), and two untouched test conversations. Both train and
 test contain multiple conversations. Never random-split rows or sessions from
 one conversation across these sets.
 
-The repository currently contains complete graphs only for `conv-26`,
-`conv-41`, and `conv-42`. Generate the seven missing graphs before preparing
-the final dataset:
+If any of the seven newer graphs are absent on the experiment host, generate
+them before preparing the final dataset:
 
 ```bash
 python -m utility.build_locomo_baseline_graphs \

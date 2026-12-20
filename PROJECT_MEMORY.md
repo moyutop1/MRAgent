@@ -392,13 +392,25 @@ All splits are whole-conversation, disjoint, and contain multiple
 conversations. `conv-42` remains development because it has already influenced
 system design. Never mix rows or sessions from one conversation across splits.
 
-As of 2026-12-20, `data/locomo/MRAgent_baseline` contains complete
-rewrite+keyword graphs only for `conv-26`, `conv-41`, and `conv-42`. The seven
-missing graphs must be generated before the final v6 manifest can be prepared.
-The available three-graph preview has 6,930 paired-state groups and 33,796
-projected operation records; it is an integrity preview, not the final
-train/test dataset. All four Cue states and all five Content states are covered
-after adding `content_retag` and `content_cross_pair` counterfactuals.
+On 2026-12-20 all ten rewrite+keyword graphs were available and the mixed v6
+prepared dataset was built at
+`data/utility/write_lifecycle/locomo_mixed_groups_v6.jsonl.gz`:
+
+- 12,129 natural candidates and 24,258 paired-state groups;
+- 131,260 projected operation records;
+- train: 6 conversations / 14,484 groups / 78,308 records;
+- validation: 2 conversations / 4,842 groups / 25,152 records;
+- test: 2 conversations / 4,932 groups / 27,800 records;
+- maximum visible state size 20, zero gold relation fields in proposal inputs,
+  complete natural/counterfactual pairing, and coverage of all four Cue plus
+  all five Content auxiliary states;
+- prepared-file SHA256:
+  `BDDBE3D732B50317A272DD6A5FB9CBBF27A2B9C5EC422101A05F0B722A0BDCFF`.
+
+This is a prepared, unlabelled group inventory. It is not trainable until the
+paired DeepSeek Judge run is complete and the rows are finalized. Generated
+graphs, judged outputs, embeddings, and tensor bundles remain ignored artifacts
+and must not be committed merely for machine transfer.
 
 ## Settled experimental progression
 

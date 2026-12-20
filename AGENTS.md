@@ -36,11 +36,15 @@
 - Split train/validation/test by whole conversation. Each train and test split
   must contain at least two conversations with no overlap. Validation selects
   checkpoints; untouched test never does.
+- V6 train/validation/test bundles and final online inference must use the same
+  AutoDL-local `BAAI/bge-small-en-v1.5` snapshot. Resolve it beneath
+  `/root/autodl-tmp/huggingface-cache/hub/models--BAAI--bge-small-en-v1.5`;
+  do not reuse OpenRouter/OpenAI caches or mix embedding models across stages.
 
 ## Required progression
 
-1. Complete v6 paired judging, finalize, local embedding, AutoDL WRITE training,
-   validation selection, and one untouched-test evaluation.
+1. Complete v6 paired judging, finalize, AutoDL-local BGE-small encoding,
+   WRITE training, validation selection, and one untouched-test evaluation.
 2. Advance only if WRITE satisfies the engineering gates without an operation
    or state collapse.
 3. Construct RETRIEVE supervision with the same delta rule and seven factors,

@@ -119,9 +119,9 @@ Inventory:
   proposal fields, and coverage of all nine relation states.
 
 Current status: prepared groups exist, but paired DeepSeek judging, finalize,
-local OpenRouter encoding, AutoDL training, and untouched-test evaluation are
-still pending. Validation selects `.best_development.pt`; test must not be used
-for checkpoint selection.
+AutoDL-local BGE-small encoding, AutoDL training, and untouched-test evaluation
+are still pending. Validation selects `.best_development.pt`; test must not be
+used for checkpoint selection.
 
 Internal implementation versions differ from the experiment nickname: raw
 rows currently use `write-lifecycle-v4`, indexed bundles use
@@ -143,19 +143,49 @@ the experiment iteration from those serialization identifiers.
 
 - Main training host: AutoDL; local environment: Windows.
 - Default Judge: DeepSeek `deepseek-chat`.
-- Embeddings: OpenRouter `openai/text-embedding-3-large`.
-- OpenRouter may return regional HTTP 403 on AutoDL; encode locally when that
-  happens, verify SHA256, then upload platform-independent `.pt` bundles.
+- V6 and final-runtime embeddings: AutoDL-local `BAAI/bge-small-en-v1.5`.
+- HuggingFace cache root:
+  `/root/autodl-tmp/huggingface-cache/hub/models--BAAI--bge-small-en-v1.5`.
+  `LOCAL_EMBEDDING_MODEL` must point to its resolved `snapshots/<revision>`
+  directory, not the cache root.
+- Train, validation, test, and final online WRITE/RETRIEVE must use that exact
+  snapshot. Do not reuse OpenRouter/OpenAI caches, `.pt` files, event
+  embeddings, or question embeddings in the v6/final experiment.
 - Encoding is streaming and uses interned text plus a shared embedding matrix
   to stay within constrained memory.
 - Never commit `.env`, API outputs, generated graphs/JSONL, embedding caches,
   `.pt` bundles, checkpoints, or secrets merely to transfer machines.
 - Experiment code required by AutoDL must be tested, committed, and pushed.
 
+## V6 finalized JSONL to PT workflow
+
+Run on AutoDL after paired judging is complete and
+`locomo_mixed_final_v6.jsonl` has been finalized:
+
+```bash
+BGE_SMALL_ROOT=/root/autodl-tmp/huggingface-cache/hub/models--BAAI--bge-small-en-v1.5
+BGE_SMALL_REV=$(cat "$BGE_SMALL_ROOT/refs/main")
+export EMBEDDING_PROVIDER=local
+export LOCAL_EMBEDDING_MODEL="$BGE_SMALL_ROOT/snapshots/$BGE_SMALL_REV"
+export LOCAL_EMBEDDING_DEVICE=cuda
+export LOCAL_EMBEDDING_BATCH_SIZE=128
+```
+
+Encode `train`, `validation`, and `test` separately with
+`utility.encode_write_lifecycle_data`, using one shared cache named
+`locomo_mixed_v6_bge_small.embeddings.pt`. Output names must include
+`_bge_small`. The bundle metadata must report provider `local`, the resolved
+snapshot path, embedding dimension `384`, and input dimension `390`.
+
+Train only from `locomo_mixed_train_v6_bge_small.pt`, pass
+`locomo_mixed_validation_v6_bge_small.pt` as `--development-data`, and keep
+`locomo_mixed_test_v6_bge_small.pt` untouched until evaluating the preselected
+`.best_development.pt` checkpoint.
+
 ## Required progression and gates
 
 1. Finish v6 paired judging, finalize and encode pure train/validation/test
-   bundles.
+   bundles on AutoDL with the resolved local BGE-small snapshot.
 2. Train WRITE on train, select only on validation, then evaluate the
    preselected checkpoint once on untouched test.
 3. Begin unified WRITE+RETRIEVE supervision only if WRITE has no material

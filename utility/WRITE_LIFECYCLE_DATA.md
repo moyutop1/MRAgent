@@ -55,24 +55,37 @@ python -m utility.build_write_lifecycle_data finalize \
   --balance-mode operation-state-label
 ```
 
-Encode train, validation, and test as separate pure-split bundles. Reuse the
-same cache path so identical text embeddings are not requested twice:
+Encode train, validation, and test on AutoDL with the same local BGE-small
+snapshot used by final online inference. Resolve the HuggingFace snapshot and
+reuse one cache across all splits:
+
+```bash
+BGE_SMALL_ROOT=/root/autodl-tmp/huggingface-cache/hub/models--BAAI--bge-small-en-v1.5
+BGE_SMALL_REV=$(cat "$BGE_SMALL_ROOT/refs/main")
+export EMBEDDING_PROVIDER=local
+export LOCAL_EMBEDDING_MODEL="$BGE_SMALL_ROOT/snapshots/$BGE_SMALL_REV"
+export LOCAL_EMBEDDING_DEVICE=cuda
+export LOCAL_EMBEDDING_BATCH_SIZE=128
+```
 
 ```bash
 python -m utility.encode_write_lifecycle_data \
   --input data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
-  --split train --output data/utility/write_lifecycle/locomo_mixed_train_v6.pt \
-  --cache data/utility/write_lifecycle/locomo_mixed_v6.embeddings.pt
+  --split train --output data/utility/write_lifecycle/locomo_mixed_train_v6_bge_small.pt \
+  --cache data/utility/write_lifecycle/locomo_mixed_v6_bge_small.embeddings.pt \
+  --batch-size 128
 
 python -m utility.encode_write_lifecycle_data \
   --input data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
-  --split validation --output data/utility/write_lifecycle/locomo_mixed_validation_v6.pt \
-  --cache data/utility/write_lifecycle/locomo_mixed_v6.embeddings.pt
+  --split validation --output data/utility/write_lifecycle/locomo_mixed_validation_v6_bge_small.pt \
+  --cache data/utility/write_lifecycle/locomo_mixed_v6_bge_small.embeddings.pt \
+  --batch-size 128
 
 python -m utility.encode_write_lifecycle_data \
   --input data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
-  --split test --output data/utility/write_lifecycle/locomo_mixed_test_v6.pt \
-  --cache data/utility/write_lifecycle/locomo_mixed_v6.embeddings.pt
+  --split test --output data/utility/write_lifecycle/locomo_mixed_test_v6_bge_small.pt \
+  --cache data/utility/write_lifecycle/locomo_mixed_v6_bge_small.embeddings.pt \
+  --batch-size 128
 ```
 
 Train with the pure train bundle and use only the validation bundle for

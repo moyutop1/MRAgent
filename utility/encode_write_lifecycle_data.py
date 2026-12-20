@@ -71,6 +71,22 @@ def embed_missing(
         index for index, vector in enumerate(vectors) if vector is None
     ]
     reused = len(all_texts) - len(missing_indices)
+
+    def save_union_cache() -> None:
+        # Preserve cached texts belonging only to another split. Otherwise a
+        # train -> validation -> test sequence would repeatedly embed texts
+        # that disappear when the smaller validation cache is saved.
+        union = dict(cached_by_text)
+        union.update(
+            (text, vector) for text, vector in zip(all_texts, vectors)
+            if vector is not None
+        )
+        ordered = list(cached_texts)
+        ordered.extend(text for text in all_texts if text not in cached_by_text)
+        save_cache(
+            cache_path, provider, model, ordered,
+            [union[text] for text in ordered],
+        )
     if not missing_indices:
         print(f"embedding cache complete: {len(all_texts)} texts")
         return np.stack(vectors).astype(np.float32)
@@ -99,15 +115,7 @@ def embed_missing(
                     batches_since_cache >= cache_every
                     or start + len(batch_indices) == len(missing_indices)
                 ):
-                    completed = [
-                        (text, vector) for text, vector in zip(all_texts, vectors)
-                        if vector is not None
-                    ]
-                    save_cache(
-                        cache_path, provider, model,
-                        [value[0] for value in completed],
-                        [value[1] for value in completed],
-                    )
+                    save_union_cache()
                     batches_since_cache = 0
                 completed_count = sum(vector is not None for vector in vectors)
                 print(f"embedded={completed_count}/{len(all_texts)}")
@@ -118,15 +126,7 @@ def embed_missing(
                     time.sleep(min(2**attempt, 8))
         else:
             if batches_since_cache:
-                completed = [
-                    (text, vector) for text, vector in zip(all_texts, vectors)
-                    if vector is not None
-                ]
-                save_cache(
-                    cache_path, provider, model,
-                    [value[0] for value in completed],
-                    [value[1] for value in completed],
-                )
+                save_union_cache()
             raise RuntimeError(
                 f"embedding missing batch starting at {start} failed after "
                 f"{retries + 1} "

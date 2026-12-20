@@ -1,10 +1,14 @@
 import tempfile
+import sys
+import types
 import unittest
 from pathlib import Path
 
 import numpy as np
 
-from utility.encode_write_lifecycle_data import embed_missing, save_cache
+from unittest.mock import patch
+
+from utility.encode_write_lifecycle_data import embed_missing, load_cache, save_cache
 
 
 class EncodeWriteLifecycleDataTests(unittest.TestCase):
@@ -26,6 +30,25 @@ class EncodeWriteLifecycleDataTests(unittest.TestCase):
             np.testing.assert_array_equal(matrix[0], vectors[2])
             np.testing.assert_array_equal(matrix[1], vectors[0])
             np.testing.assert_array_equal(matrix[2], vectors[1])
+
+    def test_cache_save_preserves_texts_from_other_splits(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / "cache.pt"
+            save_cache(
+                cache, "fake", "fake-model", ["train-only"],
+                [np.asarray([1.0, 0.0], dtype=np.float32)],
+            )
+            fake_module = types.ModuleType("llm.rag_utils")
+            fake_module.get_embeddings = lambda texts: np.asarray(
+                [[0.0, 1.0] for _ in texts], dtype=np.float32
+            )
+            with patch.dict(sys.modules, {"llm.rag_utils": fake_module}):
+                embed_missing(
+                    ["validation-only"], cache, batch_size=1, retries=0,
+                    provider="fake", model="fake-model", cache_every=1,
+                )
+            texts, _ = load_cache(cache, "fake", "fake-model")
+            self.assertEqual(texts, ["train-only", "validation-only"])
 
 
 if __name__ == "__main__":

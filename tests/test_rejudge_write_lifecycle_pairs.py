@@ -10,6 +10,7 @@ from utility.rejudge_write_lifecycle_pairs import (
     POLICY_INSTRUCTIONS,
     POLICY_PROMPT_SHA256,
     payload_sha256,
+    rejudge_pair,
     seed_unchanged_pairs,
     validate_paired_judgment,
 )
@@ -173,6 +174,43 @@ class PairedRejudgeTests(unittest.TestCase):
     def test_rejects_unknown_counterfactual_variant(self):
         with self.assertRaisesRegex(ValueError, "unsupported state_variant"):
             build_pairs([group("natural"), group("mystery")])
+
+    def test_validation_retry_receives_exact_failure_feedback(self):
+        natural = group("natural")
+        counter = group("exact_coverage", exact_cue=True)
+        responses = [
+            paired_judgment(counter_delta=0.1),
+            paired_judgment(counter_delta=-0.1),
+        ]
+
+        class Completions:
+            def __init__(self):
+                self.requests = []
+
+            def create(self, **request):
+                self.requests.append(request)
+                value = responses[len(self.requests) - 1]
+                message = SimpleNamespace(content=json.dumps(value))
+                return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+        completions = Completions()
+        client = SimpleNamespace(
+            chat=SimpleNamespace(completions=completions)
+        )
+        args = SimpleNamespace(
+            model="deepseek-chat", max_tokens=6000,
+            validation_retries=1, provider="deepseek",
+        )
+        natural_row, counter_row = rejudge_pair(client, natural, counter, args)
+        self.assertEqual(len(completions.requests), 2)
+        feedback = completions.requests[1]["messages"][-1]["content"]
+        self.assertIn("Validator error", feedback)
+        self.assertIn("positive delta to an exact relation", feedback)
+        self.assertEqual(
+            counter_row["judgment"]["cue_decisions"][0]["delta_utility"],
+            -0.1,
+        )
+        self.assertEqual(natural_row["judge_policy_version"], JUDGE_POLICY_VERSION)
 
     def test_seeds_only_identical_paired_payloads(self):
         natural = group("natural")

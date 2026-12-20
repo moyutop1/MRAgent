@@ -287,15 +287,17 @@ def build_pairs(groups: Sequence[Mapping]) -> list[tuple[dict, dict]]:
 
 
 def rejudge_pair(client, natural: dict, counterfactual: dict, args) -> tuple[dict, dict]:
+    initial_prompt = pair_prompt(natural, counterfactual)
     request = {
         "model": args.model,
-        "messages": [{"role": "user", "content": pair_prompt(natural, counterfactual)}],
+        "messages": [{"role": "user", "content": initial_prompt}],
         "temperature": 0.0,
         "max_tokens": args.max_tokens,
         "response_format": {"type": "json_object"},
     }
     last_error = None
     for attempt in range(args.validation_retries + 1):
+        raw = ""
         try:
             response = client.chat.completions.create(**request)
             raw = response.choices[0].message.content or ""
@@ -321,6 +323,25 @@ def rejudge_pair(client, natural: dict, counterfactual: dict, args) -> tuple[dic
         except Exception as exc:
             last_error = exc
             if attempt < args.validation_retries:
+                # Identical retries are ineffective for deterministic schema or
+                # invariant failures. Give the Judge its rejected JSON and the
+                # exact validator feedback, while keeping the original policy
+                # and requiring a complete replacement object.
+                if raw:
+                    request["messages"] = [
+                        {"role": "user", "content": initial_prompt},
+                        {"role": "assistant", "content": raw},
+                        {
+                            "role": "user",
+                            "content": (
+                                "Your previous JSON failed validation. Correct "
+                                "only the inconsistent scores, deltas, or reasons "
+                                "needed to satisfy the original policy. Return "
+                                "the complete replacement JSON object only.\n"
+                                f"Validator error: {type(exc).__name__}: {exc}"
+                            ),
+                        },
+                    ]
                 time.sleep(min(2**attempt, 8))
     raise RuntimeError(
         f"{natural['proposal']['memory_id']} failed after "

@@ -50,6 +50,25 @@ class EncodeWriteLifecycleDataTests(unittest.TestCase):
             texts, _ = load_cache(cache, "fake", "fake-model")
             self.assertEqual(texts, ["train-only", "validation-only"])
 
+    def test_partial_batch_cache_excludes_not_yet_embedded_texts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = Path(temporary) / "cache.pt"
+            fake_module = types.ModuleType("llm.rag_utils")
+            fake_module.get_embeddings = lambda texts: np.asarray(
+                [[float(len(text)), 1.0] for text in texts], dtype=np.float32
+            )
+            with patch.dict(sys.modules, {"llm.rag_utils": fake_module}):
+                matrix = embed_missing(
+                    ["first", "second", "third"], cache,
+                    batch_size=1, retries=0, provider="fake",
+                    model="fake-model", cache_every=1,
+                )
+            cached_texts, cached_vectors = load_cache(
+                cache, "fake", "fake-model"
+            )
+            self.assertEqual(cached_texts, ["first", "second", "third"])
+            np.testing.assert_array_equal(cached_vectors, matrix)
+
 
 if __name__ == "__main__":
     unittest.main()

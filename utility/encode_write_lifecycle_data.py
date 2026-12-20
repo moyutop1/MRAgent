@@ -82,7 +82,10 @@ def embed_missing(
             if vector is not None
         )
         ordered = list(cached_texts)
-        ordered.extend(text for text in all_texts if text not in cached_by_text)
+        ordered.extend(
+            text for text, vector in zip(all_texts, vectors)
+            if vector is not None and text not in cached_by_text
+        )
         save_cache(
             cache_path, provider, model, ordered,
             [union[text] for text in ordered],

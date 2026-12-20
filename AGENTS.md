@@ -1,66 +1,58 @@
-# MRAgent project instructions
+# MRAgent repository instructions
 
-- At the beginning of a new conversation or task in this repository, read
-  `PROJECT_MEMORY.md` completely before proposing changes or interpreting
-  experiment results.
-- Treat the decisions marked as settled in `PROJECT_MEMORY.md` as the project
-  defaults. A newer explicit user instruction overrides them.
-- Keep settled decisions, current implementation status, historical results,
-  and future work distinct. Do not describe planned retrieval-side integration
-  as already implemented.
-- When a confirmed project-level decision or experiment result changes, update
-  `PROJECT_MEMORY.md` as part of the same task when the user asks to maintain
-  the project memory.
-- Never write API keys, tokens, SSH credentials, or other secrets into project
-  memory, source files, logs, commits, or responses.
-- AutoDL is the main experiment host. Code needed by an AutoDL experiment must
-  be committed and pushed after local verification; do not commit checkpoints,
-  generated embeddings, API outputs, `.env`, or other secrets merely to move
-  them between machines.
+## Start here
 
-## Required experiment progression
+- Read `PROJECT_MEMORY.md` completely at the start of each task.
+- Treat its settled decisions as defaults; newer explicit user instructions
+  override them.
+- Keep implemented behavior, historical evidence, active experiments, and
+  future plans distinct. Do not describe RETRIEVE joint training as complete.
+- Update `PROJECT_MEMORY.md` when a confirmed project decision, dataset state,
+  or experiment result changes and project memory is in scope.
 
-Follow this sequence unless the user explicitly changes it. Keep completed
-evidence separate from the next planned stage.
+## Safety and synchronization
 
-1. **Cross-conversation WRITE checkpoint evaluation.** Evaluate the current
-   checkpoints trained on LoCoMo `conv-26` and `conv-41` against separately
-   judged and encoded conversations. `conv-42` is the current development
-   conversation because it has already influenced earlier system development;
-   it is not an untouched final test conversation. Reject any train/test
-   conversation overlap and report per-operation, per-class, per-state,
-   pair-response, delta/factor error, critical-positive recall, and
-   magnitude-weighted decision regret. Do not advance based only on aggregate
-   accuracy.
-2. **Unified WRITE+RETRIEVE supervision and joint training.** Begin only after
-   the WRITE evaluator retains acceptable cross-conversation behavior. RETRIEVE
-   must use the same signed delta, binary rule, seven factors, shared evaluator,
-   and explicit parameter-free operation routing; do not weaken the settled
-   lifecycle idea to improve a benchmark number.
-3. **Joint-model generalization.** Test the jointly trained evaluator first
-   across unseen conversations and then across an independent dataset. Preserve
-   conversation/dataset-level separation and record all checkpoint, metrics,
-   and prediction artifacts. A development set used for checkpoint selection is
-   not a final test set.
-4. **End-to-end final experiments.** Start only after the joint evaluator keeps
-   its utility metrics across conversations and datasets. Compare WRITE-only,
-   RETRIEVE-only, joint, ablated, and unchanged baseline systems under identical
-   answer model, prompt, Judge, retrieval budget, and data scope.
+- Never expose or commit API keys, tokens, `.env`, credentials, or secrets.
+- Do not commit generated graphs, judged API outputs, embeddings, tensor
+  bundles, checkpoints, or results merely to transfer machines.
+- AutoDL is the main training host. Test experiment code locally, then commit
+  and push it so AutoDL can synchronize through Git.
+- Preserve unrelated user changes in a dirty worktree.
 
-Working cross-conversation acceptance targets are balanced accuracy at least
-`0.85`, delta MAE at most `0.12`, critical-positive recall for
-`delta_utility >= 0.30` at least `0.95`, and no severe collapse in an operation
-or state variant. These are engineering gates, not published generalization
-claims; show the complete metrics to the user before starting stage 2.
+## Current WRITE invariants
 
-## Current WRITE atomic-operation semantics
+- `WRITE_CUE` and `WRITE_CONTENT` are independent operations against the same
+  pre-commit retrieved Top-K state.
+- Runtime inputs are SOURCE/time, candidate, and retrieved Cue--Tag--Content
+  records only.
+- Gold relation state is an auxiliary target/output, never an input or one-hot
+  feature. Exclude graph counts, degrees, accepted-Cue statistics, and other
+  full-graph oracle shortcuts.
+- Output signed `delta_utility`, seven common factors, and relation-state
+  logits. Derive action only as `KEEP iff delta_utility > 0`.
+- Use explicit parameter-free operation routing and shared learned parameters;
+  do not add an operation embedding or operation-specific utility semantics.
+- Preserve natural/counterfactual pair supervision and SOURCE-only grounding.
+- Split train/validation/test by whole conversation. Each train and test split
+  must contain at least two conversations with no overlap. Validation selects
+  checkpoints; untouched test never does.
 
-- `WRITE_CUE` and `WRITE_CONTENT` are independent candidate operations
-  against the same pre-commit retrieved Top-K state. Content must not consume Cue
-  acceptance outcomes, counts, or ratios.
-- The evaluator input is SOURCE/time, the candidate, and retrieved
-  Cue--Tag--Content Top-K records. Categorical relation state is an auxiliary
-  prediction target only; never feed its gold value or one-hot encoding into
-  the model.
-- Train, validation, and test must be split by whole conversation. Each train
-  and test split must contain at least two conversations, with no overlap.
+## Required progression
+
+1. Complete v6 paired judging, finalize, local embedding, AutoDL WRITE training,
+   validation selection, and one untouched-test evaluation.
+2. Advance only if WRITE satisfies the engineering gates without an operation
+   or state collapse.
+3. Construct RETRIEVE supervision with the same delta rule and seven factors,
+   then jointly train the shared evaluator.
+4. Test joint generalization across unseen conversations and an independent
+   dataset.
+5. Only then run end-to-end baseline, WRITE-only, RETRIEVE-only, joint and
+   ablation experiments under identical answer model, prompt, Judge, data and
+   retrieval budget.
+
+Working WRITE gates: balanced accuracy >= `0.85`, delta MAE <= `0.12`, recall
+>= `0.95` for targets with `delta_utility >= 0.30`, and no severe
+per-operation/per-relation-state collapse. Always inspect pair response,
+critical recall and magnitude-weighted decision regret, not aggregate accuracy
+alone.

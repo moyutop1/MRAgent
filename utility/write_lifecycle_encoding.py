@@ -26,10 +26,11 @@ from utility.write_lifecycle_data import (
 )
 
 
-ENCODING_SCHEMA_VERSION = "write-lifecycle-indexed-embeddings-v5"
+ENCODING_SCHEMA_VERSION = "write-lifecycle-indexed-embeddings-v6"
 OPERATION_IDS = {"WRITE_CUE": 0, "WRITE_CONTENT": 1}
 OPERATION_NAMES = {value: key for key, value in OPERATION_IDS.items()}
 RELATION_STATE_IDS = {name: index for index, name in enumerate(RELATION_STATES)}
+FIELD_ROLE_IDS = {"SOURCE": 0, "CUE": 1, "TAG": 2, "CONTENT": 3}
 DATE_RE = re.compile(r"(\d{4})[-/](\d{2})[-/](\d{2})")
 STRUCTURAL_FEATURE_NAMES = ()
 
@@ -56,14 +57,20 @@ def clean_text(value: object) -> str:
     return " ".join(str(value or "").split())
 
 
-def memory_item_text(item: Mapping) -> str:
-    """Serialize Cue--Tag--Content without synthetic class-revealing prose."""
-    cues = [clean_text(value) for value in item.get("cues") or [] if clean_text(value)]
-    parts = []
-    if cues:
-        parts.append(" ; ".join(cues))
-    parts.extend((clean_text(item.get("tag")), clean_text(item.get("content"))))
-    return "\n".join(part for part in parts if part)
+def memory_item_fields(item: Mapping) -> list[tuple[str, int]]:
+    """Keep visible Cue--Tag--Content fields separate within one memory item."""
+    fields = [
+        (clean_text(value), FIELD_ROLE_IDS["CUE"])
+        for value in item.get("cues") or []
+        if clean_text(value)
+    ]
+    tag = clean_text(item.get("tag"))
+    content = clean_text(item.get("content"))
+    if tag:
+        fields.append((tag, FIELD_ROLE_IDS["TAG"]))
+    if content:
+        fields.append((content, FIELD_ROLE_IDS["CONTENT"]))
+    return fields
 
 
 def source_texts(source: Mapping) -> list[str]:
@@ -130,10 +137,12 @@ def structured_text_record(row: Mapping) -> dict:
     state_items = row.get("memory_state") or []
     if operation_name == "WRITE_CUE":
         query_texts = [clean_text(candidate.get("cue"))]
+        query_role_ids = [FIELD_ROLE_IDS["CUE"]]
         support_texts = [
             clean_text(candidate.get("tag")),
             clean_text(candidate.get("content")),
         ]
+        support_role_ids = [FIELD_ROLE_IDS["TAG"], FIELD_ROLE_IDS["CONTENT"]]
         relation_state, _ = cue_relation_state(
             candidate.get("cue"), candidate.get("tag"),
             candidate.get("content"), state_items,
@@ -143,9 +152,11 @@ def structured_text_record(row: Mapping) -> dict:
             clean_text(candidate.get("tag")),
             clean_text(candidate.get("content")),
         ]
+        query_role_ids = [FIELD_ROLE_IDS["TAG"], FIELD_ROLE_IDS["CONTENT"]]
         # Content is an independent atomic decision. Cue decisions are not
         # routed as support and cannot become an upstream prediction shortcut.
         support_texts = []
+        support_role_ids = []
         relation_state, _ = content_relation_state(
             candidate.get("tag"), candidate.get("content"), state_items
         )
@@ -154,29 +165,43 @@ def structured_text_record(row: Mapping) -> dict:
         raise ValueError(
             f"{row.get('case_id')} auxiliary relation target disagrees with Top-K"
         )
-    query_texts = [text for text in query_texts if text]
-    support_texts = [text for text in support_texts if text]
+    query_pairs = [
+        (text, role) for text, role in zip(query_texts, query_role_ids) if text
+    ]
+    support_pairs = [
+        (text, role) for text, role in zip(support_texts, support_role_ids) if text
+    ]
+    query_texts = [value[0] for value in query_pairs]
+    query_role_ids = [value[1] for value in query_pairs]
+    support_texts = [value[0] for value in support_pairs]
+    support_role_ids = [value[1] for value in support_pairs]
     if not query_texts:
         raise ValueError(f"{row.get('case_id')} has an empty routed query")
 
-    state_texts = [memory_item_text(item) for item in state_items]
-    if any(not text for text in state_texts):
-        raise ValueError(f"{row.get('case_id')} has an empty memory item")
+    state_texts = []
+    state_role_ids = []
+    state_item_ids = []
+    state_times = []
+    for item_index, item in enumerate(state_items):
+        fields = memory_item_fields(item)
+        if not fields:
+            raise ValueError(f"{row.get('case_id')} has an empty memory item")
+        item_time = temporal_features(item.get("conversation_time"), current_time)
+        for text, role in fields:
+            state_texts.append(text)
+            state_role_ids.append(role)
+            state_item_ids.append(item_index)
+            state_times.append(item_time)
     context_texts = source_texts(row.get("source") or {})
     neighbor_candidates = []
     if operation_name == "WRITE_CUE":
         by_cue = {}
-        candidate_tag = clean_text(candidate.get("tag")).casefold()
         for item in state_items:
-            tag_match = clean_text(item.get("tag")).casefold() == candidate_tag
             for cue in item.get("cues") or []:
                 text = clean_text(cue)
                 if not text:
                     continue
-                stats = by_cue.setdefault(text.casefold(), {
-                    "text": text, "same_tag": False,
-                })
-                stats["same_tag"] = stats["same_tag"] or tag_match
+                by_cue.setdefault(text.casefold(), {"text": text})
         neighbor_candidates = list(by_cue.values())
     factor_scores = row.get("factor_scores") or {}
     if set(factor_scores) != set(FACTOR_NAMES):
@@ -192,10 +217,6 @@ def structured_text_record(row: Mapping) -> dict:
         raise ValueError(f"{row.get('case_id')} label disagrees with delta utility")
 
     current_features = temporal_features(current_time, current_time)
-    state_times = [
-        temporal_features(item.get("conversation_time"), current_time)
-        for item in state_items
-    ]
     return {
         "case_id": row["case_id"],
         "group_id": row["group_id"],
@@ -215,6 +236,11 @@ def structured_text_record(row: Mapping) -> dict:
         "support_times": [current_features] * len(support_texts),
         "state_times": state_times,
         "context_times": [current_features] * len(context_texts),
+        "query_role_ids": query_role_ids,
+        "support_role_ids": support_role_ids,
+        "state_role_ids": state_role_ids,
+        "state_item_ids": state_item_ids,
+        "context_role_ids": [FIELD_ROLE_IDS["SOURCE"]] * len(context_texts),
         "structural_features": [],
         "relation_state_target": RELATION_STATE_IDS[relation_state],
         "factor_targets": factors,
@@ -297,6 +323,8 @@ def compact_structured_record(
             intern(text) for text in record[f"{prefix}_texts"]
         ]
         item[f"{prefix}_times"] = record[f"{prefix}_times"]
+        item[f"{prefix}_role_ids"] = record[f"{prefix}_role_ids"]
+    item["state_item_ids"] = record["state_item_ids"]
     item["_neighbor_candidates"] = [
         intern(neighbor["text"])
         for neighbor in record["neighbor_candidates"]
@@ -352,6 +380,8 @@ def _index_record(
             text_to_index[text] for text in record[f"{prefix}_texts"]
         ]
         item[f"{prefix}_times"] = record[f"{prefix}_times"]
+        item[f"{prefix}_role_ids"] = record[f"{prefix}_role_ids"]
+    item["state_item_ids"] = record["state_item_ids"]
     if record["operation_name"] == "WRITE_CUE":
         query_index = item["query_indices"][0]
         query_vector = embeddings[query_index]
@@ -461,14 +491,17 @@ def build_bundle_from_structured(
         "factor_names": list(FACTOR_NAMES),
         "operation_ids": dict(OPERATION_IDS),
         "relation_state_ids": dict(RELATION_STATE_IDS),
+        "field_role_ids": dict(FIELD_ROLE_IDS),
         "embedding_provider": embedding_provider,
         "embedding_model": embedding_model,
         "embedding_dim": int(matrix.shape[1]),
         "temporal_dim": 6,
+        "field_role_dim": len(FIELD_ROLE_IDS),
+        "state_encoding": "field-separated-with-item-binding",
         "structural_feature_names": list(STRUCTURAL_FEATURE_NAMES),
         "structural_dim": len(STRUCTURAL_FEATURE_NAMES),
         "neighbor_k": neighbor_k,
-        "input_dim": int(matrix.shape[1] + 6),
+        "input_dim": int(matrix.shape[1] + 6 + len(FIELD_ROLE_IDS)),
         "embedding_texts": list(texts),
         "embeddings": torch.as_tensor(matrix, dtype=storage_dtype),
         "records": indexed,
@@ -507,14 +540,17 @@ def build_bundle_from_compact(
         "factor_names": list(FACTOR_NAMES),
         "operation_ids": dict(OPERATION_IDS),
         "relation_state_ids": dict(RELATION_STATE_IDS),
+        "field_role_ids": dict(FIELD_ROLE_IDS),
         "embedding_provider": embedding_provider,
         "embedding_model": embedding_model,
         "embedding_dim": int(matrix.shape[1]),
         "temporal_dim": 6,
+        "field_role_dim": len(FIELD_ROLE_IDS),
+        "state_encoding": "field-separated-with-item-binding",
         "structural_feature_names": list(STRUCTURAL_FEATURE_NAMES),
         "structural_dim": len(STRUCTURAL_FEATURE_NAMES),
         "neighbor_k": neighbor_k,
-        "input_dim": int(matrix.shape[1] + 6),
+        "input_dim": int(matrix.shape[1] + 6 + len(FIELD_ROLE_IDS)),
         "embedding_texts": list(texts),
         "embeddings": torch.as_tensor(matrix, dtype=storage_dtype),
         "records": indexed,

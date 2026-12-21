@@ -12,24 +12,24 @@ from torch.nn import functional as F
 from torch.utils.data import Dataset, Sampler
 
 from utility.write_lifecycle_encoding import (
-    ENCODING_SCHEMA_VERSION, OPERATION_NAMES, RELATION_STATE_IDS,
+    ENCODING_SCHEMA_VERSION, FIELD_ROLE_IDS, OPERATION_NAMES, RELATION_STATE_IDS,
 )
 
 
 class IndexedLifecycleDataset(Dataset):
     def __init__(self, bundle: dict):
-        if bundle.get("schema_version") not in {
-            ENCODING_SCHEMA_VERSION,
-            "write-lifecycle-indexed-embeddings-v3",
-            "write-lifecycle-indexed-embeddings-v2",
-            "write-lifecycle-indexed-embeddings-v1",
-        }:
+        if bundle.get("schema_version") != ENCODING_SCHEMA_VERSION:
             raise ValueError(
                 f"unsupported bundle schema {bundle.get('schema_version')!r}"
             )
+        if dict(bundle.get("field_role_ids") or {}) != FIELD_ROLE_IDS:
+            raise ValueError("bundle field-role ids do not match the runtime schema")
+        if bundle.get("state_encoding") != "field-separated-with-item-binding":
+            raise ValueError("bundle does not preserve field-aware memory-item binding")
         self.embeddings = bundle["embeddings"]
         self.records = bundle["records"]
         self.input_dim = int(bundle["input_dim"])
+        self.field_role_dim = int(bundle.get("field_role_dim", 0))
         self.structural_dim = int(bundle.get("structural_dim", 0))
 
     def __len__(self) -> int:
@@ -41,22 +41,43 @@ class IndexedLifecycleDataset(Dataset):
         temporal = torch.tensor(record[f"{prefix}_times"], dtype=torch.float32)
         if temporal.numel() == 0:
             temporal = temporal.reshape(0, 6)
-        return torch.cat((semantic, temporal), dim=1)
+        role_ids = torch.tensor(record[f"{prefix}_role_ids"], dtype=torch.long)
+        roles = F.one_hot(
+            role_ids, num_classes=self.field_role_dim
+        ).to(dtype=torch.float32)
+        return torch.cat((semantic, temporal, roles), dim=1)
 
     def __getitem__(self, index: int) -> dict:
         record = self.records[index]
+        state = self._features(record, "state")
+        item_ids = record.get("state_item_ids") or []
+        state_items = [
+            state[
+                torch.tensor(
+                    [value == item_id for value in item_ids], dtype=torch.bool
+                )
+            ]
+            for item_id in sorted(set(item_ids))
+        ]
         if record.get("neighbor_indices"):
             indices = torch.tensor(record["neighbor_indices"], dtype=torch.long)
+            roles = F.one_hot(
+                torch.full(
+                    (len(indices),), FIELD_ROLE_IDS["CUE"], dtype=torch.long
+                ),
+                num_classes=self.field_role_dim,
+            ).to(dtype=torch.float32)
             neighbor = torch.cat((
                 self.embeddings.index_select(0, indices).float(),
                 torch.tensor(record["neighbor_features"], dtype=torch.float32),
+                roles,
             ), dim=1)
         else:
             neighbor = torch.empty((0, self.input_dim), dtype=torch.float32)
         return {
             "query": self._features(record, "query"),
             "support": self._features(record, "support"),
-            "state": self._features(record, "state"),
+            "state_items": state_items,
             "context": self._features(record, "context"),
             "neighbor": neighbor,
             "structural_features": torch.tensor(
@@ -125,12 +146,45 @@ def _pad_sequences(values: Sequence[torch.Tensor]) -> tuple[torch.Tensor, torch.
     return padded, mask
 
 
+def _pad_state_items(
+    values: Sequence[Sequence[torch.Tensor]],
+    prototype: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    batch = len(values)
+    template = next(
+        (item for row in values for item in row),
+        prototype,
+    )
+    feature_dim = template.shape[1]
+    item_count = max(1, max(len(row) for row in values))
+    field_count = max(
+        1,
+        max((item.shape[0] for row in values for item in row), default=0),
+    )
+    padded = template.new_zeros((batch, item_count, field_count, feature_dim))
+    field_mask = torch.ones((batch, item_count, field_count), dtype=torch.bool)
+    item_mask = torch.ones((batch, item_count), dtype=torch.bool)
+    for batch_index, row in enumerate(values):
+        for item_index, item in enumerate(row):
+            padded[batch_index, item_index, :item.shape[0]] = item
+            field_mask[batch_index, item_index, :item.shape[0]] = False
+            item_mask[batch_index, item_index] = False
+    return padded, field_mask, item_mask
+
+
 def collate_lifecycle(batch: Sequence[dict]) -> dict:
     result = {}
-    for field in ("query", "support", "state", "context", "neighbor"):
+    for field in ("query", "support", "context", "neighbor"):
         result[field], result[f"{field}_mask"] = _pad_sequences(
             [item[field] for item in batch]
         )
+    (
+        result["state"],
+        result["state_field_mask"],
+        result["state_item_mask"],
+    ) = _pad_state_items(
+        [item["state_items"] for item in batch], batch[0]["query"]
+    )
     result.update({
         "operation": torch.tensor([item["operation"] for item in batch], dtype=torch.long),
         "factor_targets": torch.stack([item["factor_targets"] for item in batch]),
@@ -164,7 +218,7 @@ def forward_batch(model, batch: dict) -> dict:
     return model(
         batch["query"], batch["query_mask"],
         batch["support"], batch["support_mask"],
-        batch["state"], batch["state_mask"],
+        batch["state"], batch["state_field_mask"], batch["state_item_mask"],
         batch["context"], batch["context_mask"],
         batch["neighbor"], batch["neighbor_mask"],
         batch["structural_features"],
@@ -178,13 +232,16 @@ def lifecycle_loss(
     sign_weight: float,
     delta_weight: float,
     factor_weight: float,
-    relation_weight: float = 0.25,
+    relation_weight: float = 0.05,
     pair_weight: float = 1.0,
     pair_direction_weight: float = 0.25,
     pair_margin: float = 0.05,
     sign_margin: float = 0.10,
     uncertainty_band: float = 0.10,
+    regression_beta: float = 0.05,
 ) -> tuple[torch.Tensor, dict[str, float]]:
+    if regression_beta <= 0:
+        raise ValueError("regression_beta must be positive")
     signed_label = batch["label"] * 2.0 - 1.0
     confidence = (batch["delta_target"].abs() / uncertainty_band).clamp(0.0, 1.0)
     margin_sign = F.relu(
@@ -199,7 +256,8 @@ def lifecycle_loss(
     zero_boundary = F.relu(outputs["delta_utility"])
     sign = torch.where(zero_target, zero_boundary, margin_sign)
     delta = F.smooth_l1_loss(
-        outputs["delta_utility"], batch["delta_target"], reduction="none"
+        outputs["delta_utility"], batch["delta_target"],
+        reduction="none", beta=regression_beta,
     )
     factors = F.smooth_l1_loss(
         outputs["factor_scores"], batch["factor_targets"], reduction="none"
@@ -234,7 +292,9 @@ def lifecycle_loss(
             batch["delta_target"][counter] - batch["delta_target"][natural]
         )
         pair_regression_losses.append(
-            F.smooth_l1_loss(predicted_change, target_change)
+            F.smooth_l1_loss(
+                predicted_change, target_change, beta=regression_beta
+            )
         )
         change_confidence = (target_change.abs() / uncertainty_band).clamp(0.0, 1.0)
         pair_direction_losses.append(

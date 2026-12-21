@@ -1,6 +1,6 @@
 # MRAgent full-lifecycle utility project memory
 
-Last updated: 2026-12-20
+Last updated: 2026-12-21
 
 This file records settled research decisions, the active experiment, concise
 iteration history, and unfinished work. Generated artifacts and credentials do
@@ -75,19 +75,22 @@ WRITE and future RETRIEVE supervision use:
 Current losses are sign-margin, signed-delta regression, seven-factor
 regression, relation-state cross-entropy, paired delta-change regression, and
 paired change-direction margin. Exact-zero targets receive only a one-sided
-penalty when predicted positive.
+penalty when predicted positive. Delta and paired-change regression use Huber
+beta `0.05`; relation state remains auxiliary with weight `0.05` so its
+cross-entropy scale does not dominate utility learning.
 
 Recommended configuration:
 
 ```text
 epochs=16, batch_size=64, hidden_dim=384, heads=6
 sign_weight=1, delta_weight=1, factor_weight=0.5
-relation_weight=0.25, pair_weight=1, pair_direction_weight=0.25
+relation_weight=0.05, pair_weight=1, pair_direction_weight=0.25
 pair_margin=0.05, sign_margin=0.10, uncertainty_band=0.10
+regression_beta=0.05
 lr_schedule=cosine, warmup_ratio=0.05, min_lr_ratio=0.10
 ```
 
-## Active v6 mixed-conversation experiment
+## Active v7 field-aware corrective experiment
 
 Manifest: `utility/locomo_write_lifecycle_split_v6.json`.
 
@@ -95,7 +98,7 @@ Manifest: `utility/locomo_write_lifecycle_split_v6.json`.
 |---|---|
 | train | `conv-26, 30, 41, 43, 44, 47` |
 | validation | `conv-42, 48` |
-| untouched test | `conv-49, 50` |
+| test | `conv-49, 50` |
 
 Splits are whole-conversation, disjoint, and contain multiple conversations.
 `conv-42` is development because it already influenced system design. Never
@@ -118,15 +121,26 @@ Inventory:
 - maximum state size 20, complete natural/counterfactual pairs, zero oracle
   proposal fields, and coverage of all nine relation states.
 
-Current status: prepared groups exist, but paired DeepSeek judging, finalize,
-AutoDL-local BGE-small encoding, AutoDL training, and untouched-test evaluation
-are still pending. Validation selects `.best_development.pt`; test must not be
-used for checkpoint selection.
+The first v6 run completed paired judging, finalize, BGE-small encoding,
+training, validation selection, and one test evaluation. Its epoch-18 selected
+checkpoint reached train BA `0.8875` but validation BA `0.5740` and test BA
+`0.6004`; test delta MAE was `0.1271`, relation-state accuracy `0.3868`, and
+sign-flip pair accuracy `0.1882`. WRITE therefore failed the engineering gate.
+
+Diagnosis found two representation defects: v6 constructed semantic Cue
+neighbors but disabled their model path whenever `structural_dim == 0`, and it
+collapsed each visible Cue--Tag--Content item into one BGE vector. V7 keeps the
+same judged labels and conversation manifest but requires new field-aware PT
+bundles and training from scratch. It separates Cue, Tag, and Content tokens,
+preserves memory-item binding, always enables semantic Cue-neighbor attention,
+and appends only runtime-visible field-role one-hots. Gold relation state,
+counts, degrees, and operation embeddings remain forbidden.
 
 Internal implementation versions differ from the experiment nickname: raw
-rows currently use `write-lifecycle-v4`, indexed bundles use
-`write-lifecycle-indexed-embeddings-v5`, and checkpoints use v3. Do not infer
-the experiment iteration from those serialization identifiers.
+rows still use `write-lifecycle-v4`, field-aware indexed bundles use
+`write-lifecycle-indexed-embeddings-v6`, and new checkpoints use v4. Old v6
+PT bundles and checkpoint-v3 files are intentionally incompatible with the v7
+field-aware model; the finalized v6 JSONL remains reusable.
 
 ## Concise iteration history
 
@@ -137,27 +151,28 @@ the experiment iteration from those serialization identifiers.
 | v3 | Re-judged natural/counterfactual states jointly; grounding became SOURCE-only; exact duplicates forced nonpositive. | Train BA `0.9844`, delta MAE `0.0519`. `conv-42`: accuracy `0.8825`, BA `0.8576`, delta MAE `0.1265`, critical recall `0.9276`. | Transfer improved, but visual-source cases and saturation positives still failed; restore missing image evidence. |
 | v4 | Added original `blip_caption`, exact payload-hash reuse and state-aware weighting. | Train BA `0.9862`, delta MAE `0.0472`. `conv-42`: accuracy `0.8957`, BA `0.8794`, delta MAE `0.1047`, critical recall `0.9511`, regret `0.0157`. | Aggregate numeric gates passed, but saturation recall transferred at only `1/39`; the model was memorizing semantics and using shortcut structure. |
 | v5 | Removed accepted-Cue/count features and introduced categorical atomic relation states plus development checkpointing. | No accepted final generalization run; this was an intermediate representation. | Gold relation state was still supplied as an input, unlike runtime. It had to become an auxiliary target derived from visible Top-K. |
-| v6 | Renamed the true second operation to `WRITE_CONTENT`; relation state is output-only; added all 4+5 states, strict multi-conversation splits, shared cache across splits, and validation-only checkpoint selection. | Dataset construction audit passed; training metrics are pending. | This is the first representation aligned with the intended runtime and suitable for the next WRITE generalization test. |
+| v6 | Renamed the true second operation to `WRITE_CONTENT`; relation state is output-only; added all 4+5 states, strict multi-conversation splits, shared cache across splits, and validation-only checkpoint selection. | Epoch-18 train BA `0.8875`, validation BA `0.5740`, test BA `0.6004`; relation accuracy `0.3868`, sign-flip pair accuracy `0.1882`. | Semantic Cue neighbors were dead when structural features were empty, state fields were flattened into one vector, auxiliary CE dominated the small-regression losses, and checkpoint selection over-prioritized the weakest noisy variant. |
+| v7 | Always-on semantic Cue-neighbor attention; field-separated Cue/Tag/Content state with item binding; Huber beta `0.05`; relation weight `0.05`; aggregate-first validation selection and explicit gate status. Model capacity remains unchanged for eventual LoCoMo+MemoryAgentBench training. | Implementation complete; new AutoDL encoding and training pending. | Determine whether runtime-visible structure and balanced objectives restore cross-conversation WRITE generalization before changing model capacity. |
 
 ## Environment and artifact policy
 
 - Main training host: AutoDL; local environment: Windows.
 - Default Judge: DeepSeek `deepseek-chat`.
-- V6 and final-runtime embeddings: AutoDL-local `BAAI/bge-small-en-v1.5`.
+- V7 and final-runtime embeddings: AutoDL-local `BAAI/bge-small-en-v1.5`.
 - HuggingFace cache root:
   `/root/autodl-tmp/huggingface-cache/hub/models--BAAI--bge-small-en-v1.5`.
   `LOCAL_EMBEDDING_MODEL` must point to its resolved `snapshots/<revision>`
   directory, not the cache root.
 - Train, validation, test, and final online WRITE/RETRIEVE must use that exact
   snapshot. Do not reuse OpenRouter/OpenAI caches, `.pt` files, event
-  embeddings, or question embeddings in the v6/final experiment.
+  embeddings, or question embeddings in the v7/final experiment.
 - Encoding is streaming and uses interned text plus a shared embedding matrix
   to stay within constrained memory.
 - Never commit `.env`, API outputs, generated graphs/JSONL, embedding caches,
   `.pt` bundles, checkpoints, or secrets merely to transfer machines.
 - Experiment code required by AutoDL must be tested, committed, and pushed.
 
-## V6 finalized JSONL to PT workflow
+## V7 field-aware finalized JSONL to PT workflow
 
 Run on AutoDL after paired judging is complete and
 `locomo_mixed_final_v6.jsonl` has been finalized:
@@ -172,26 +187,27 @@ export LOCAL_EMBEDDING_BATCH_SIZE=128
 ```
 
 Encode `train`, `validation`, and `test` separately with
-`utility.encode_write_lifecycle_data`, using one shared cache named
-`locomo_mixed_v6_bge_small.embeddings.pt`. Output names must include
-`_bge_small`. The bundle metadata must report provider `local`, the resolved
-snapshot path, embedding dimension `384`, and input dimension `390`.
+`utility.encode_write_lifecycle_data`, using one new shared field-aware cache.
+The bundle metadata must report provider `local`, the resolved snapshot path,
+embedding dimension `384`, input dimension `394`, indexed schema v6, and state
+encoding `field-separated-with-item-binding`.
 
-Train only from `locomo_mixed_train_v6_bge_small.pt`, pass
-`locomo_mixed_validation_v6_bge_small.pt` as `--development-data`, and keep
-`locomo_mixed_test_v6_bge_small.pt` untouched until evaluating the preselected
-`.best_development.pt` checkpoint.
+Train only from `locomo_mixed_train_v7_fieldwise_bge_small.pt`, pass
+`locomo_mixed_validation_v7_fieldwise_bge_small.pt` as `--development-data`,
+and select `.best_development.pt` only from validation. Training reports
+`development_gate_pass`; a false value is an experiment failure even though a
+best diagnostic checkpoint is still saved.
 
 ## Required progression and gates
 
-1. Finish v6 paired judging, finalize and encode pure train/validation/test
-   bundles on AutoDL with the resolved local BGE-small snapshot.
-2. Train WRITE on train, select only on validation, then evaluate the
-   preselected checkpoint once on untouched test.
+1. Re-encode the finalized v6 JSONL as v7 field-aware pure
+   train/validation/test bundles on AutoDL with the resolved BGE-small snapshot.
+2. Train WRITE on train and select only on validation; evaluate the preselected
+   checkpoint on test only after reviewing validation gate status.
 3. Begin unified WRITE+RETRIEVE supervision only if WRITE has no material
    operation/state collapse.
-4. Evaluate the joint model on unseen conversations and an independent
-   dataset.
+4. Evaluate the joint model on unseen conversations across LoCoMo and
+   MemoryAgentBench, with held-out splits for both datasets.
 5. Run end-to-end final experiments only after joint generalization holds.
 
 WRITE engineering gates:

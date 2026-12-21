@@ -19,12 +19,10 @@ from utility.write_lifecycle_training import IndexedLifecycleDataset, collate_li
 
 
 def validate_compatibility(bundle: dict, checkpoint: dict) -> None:
-    if checkpoint.get("schema_version") not in {
-        "write-lifecycle-checkpoint-v1", "write-lifecycle-checkpoint-v2",
-        "write-lifecycle-checkpoint-v3",
-    }:
+    if checkpoint.get("schema_version") != "write-lifecycle-checkpoint-v4":
         raise ValueError(
-            f"unsupported checkpoint schema {checkpoint.get('schema_version')!r}"
+            f"unsupported checkpoint schema {checkpoint.get('schema_version')!r}; "
+            "field-aware v7 evaluation requires checkpoint v4 retraining"
         )
     config = checkpoint.get("config") or {}
     if int(config.get("input_dim", -1)) != int(bundle["input_dim"]):
@@ -45,6 +43,12 @@ def validate_compatibility(bundle: dict, checkpoint: dict) -> None:
         bundle.get("structural_feature_names") or []
     ):
         raise ValueError("checkpoint and data use different structural features")
+    if checkpoint.get("state_encoding") != bundle.get("state_encoding"):
+        raise ValueError("checkpoint and data use different state encodings")
+    if dict(checkpoint.get("field_role_ids") or {}) != dict(
+        bundle.get("field_role_ids") or {}
+    ):
+        raise ValueError("checkpoint and data use different field-role ids")
     for field in ("embedding_provider", "embedding_model"):
         if checkpoint.get(field) != bundle.get(field):
             raise ValueError(

@@ -89,7 +89,7 @@ def evaluate(model, loader, device, factor_names) -> tuple[dict, list[dict]]:
 
 
 def development_selection_key(metrics: dict) -> tuple:
-    """Prefer gate-passing, non-collapsed development checkpoints."""
+    """Prefer gate-passing checkpoints, then aggregate held-out utility."""
     critical = metrics["critical_positive_recall"]["delta_gte_0.30"]["recall"]
     eligible_states = [
         values["balanced_accuracy"]
@@ -105,10 +105,10 @@ def development_selection_key(metrics: dict) -> tuple:
     )
     return (
         int(gates_pass),
-        minimum_state_ba,
         metrics["balanced_accuracy"],
         critical,
         -metrics["delta_mae"],
+        minimum_state_ba,
     )
 
 
@@ -131,6 +131,7 @@ def validate_development_bundle(train_bundle: dict, development_bundle: dict) ->
     for field in (
         "embedding_provider", "embedding_model", "input_dim", "factor_names",
         "operation_ids", "structural_feature_names", "structural_dim",
+        "field_role_ids", "field_role_dim", "state_encoding",
     ):
         if train_bundle.get(field) != development_bundle.get(field):
             raise ValueError(f"training/development {field} mismatch")
@@ -144,7 +145,7 @@ def main() -> int:
     parser.add_argument(
         "--development-data",
         help=(
-            "Optional strict split=test bundle evaluated after every epoch. "
+            "Optional strict split=validation bundle evaluated after every epoch. "
             "It never contributes gradients and saves .best_development.pt."
         ),
     )
@@ -159,12 +160,16 @@ def main() -> int:
     parser.add_argument("--sign-weight", type=float, default=1.0)
     parser.add_argument("--delta-weight", type=float, default=1.0)
     parser.add_argument("--factor-weight", type=float, default=0.5)
-    parser.add_argument("--relation-weight", type=float, default=0.25)
+    parser.add_argument("--relation-weight", type=float, default=0.05)
     parser.add_argument("--pair-weight", type=float, default=1.0)
     parser.add_argument("--pair-direction-weight", type=float, default=0.25)
     parser.add_argument("--pair-margin", type=float, default=0.05)
     parser.add_argument("--sign-margin", type=float, default=0.10)
     parser.add_argument("--uncertainty-band", type=float, default=0.10)
+    parser.add_argument(
+        "--regression-beta", type=float, default=0.05,
+        help="Huber transition for delta and paired delta-change regression",
+    )
     parser.add_argument("--grad-clip", type=float, default=1.0)
     parser.add_argument(
         "--lr-schedule", choices=("constant", "cosine"), default="cosine"
@@ -181,8 +186,12 @@ def main() -> int:
     if (
         args.sign_margin < 0 or args.pair_margin < 0
         or args.uncertainty_band <= 0 or args.pair_direction_weight < 0
+        or args.regression_beta <= 0
     ):
-        raise ValueError("sign-margin must be non-negative and uncertainty-band positive")
+        raise ValueError(
+            "margins must be non-negative; uncertainty-band and "
+            "regression-beta must be positive"
+        )
     if not 0.0 <= args.warmup_ratio < 1.0:
         raise ValueError("warmup-ratio must be in [0, 1)")
     if not 0.0 < args.min_lr_ratio <= 1.0:
@@ -298,6 +307,7 @@ def main() -> int:
                 args.pair_margin,
                 args.sign_margin,
                 args.uncertainty_band,
+                args.regression_beta,
             )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
@@ -347,7 +357,7 @@ def main() -> int:
                 f"critical_recall={critical:.4f}"
             )
         checkpoint = {
-            "schema_version": "write-lifecycle-checkpoint-v3",
+            "schema_version": "write-lifecycle-checkpoint-v4",
             "config": model.checkpoint_config(),
             "model_state": model.state_dict(),
             "epoch": epoch,
@@ -375,6 +385,7 @@ def main() -> int:
                 "pair_margin": args.pair_margin,
                 "sign_margin": args.sign_margin,
                 "uncertainty_band": args.uncertainty_band,
+                "regression_beta": args.regression_beta,
             },
             "optimization": {
                 "lr": args.lr,
@@ -384,6 +395,8 @@ def main() -> int:
             },
             "decision_rule": "KEEP iff delta_utility > 0",
             "operation_routing": "parameter-free structured routing; shared parameters",
+            "state_encoding": bundle.get("state_encoding"),
+            "field_role_ids": bundle.get("field_role_ids"),
         }
         torch.save(checkpoint, last_path)
         if train_metrics["balanced_accuracy"] > best_balanced:
@@ -404,6 +417,18 @@ def main() -> int:
                     target.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     checkpoint = torch.load(output, map_location="cpu", weights_only=False)
+    best_development = (
+        torch.load(development_path, map_location="cpu", weights_only=False)
+        if development_loader is not None else None
+    )
+    best_development_metrics = (
+        best_development.get("development_metrics")
+        if best_development is not None else None
+    )
+    development_gate_pass = (
+        bool(development_selection_key(best_development_metrics)[0])
+        if best_development_metrics is not None else None
+    )
     metrics_path = output.with_suffix(output.suffix + ".metrics.json")
     metrics_path.write_text(json.dumps({
         "checkpoint": str(output),
@@ -411,6 +436,14 @@ def main() -> int:
         "train_loss": checkpoint["train_loss"],
         "train_metrics": checkpoint["train_metrics"],
         "development_metrics": checkpoint.get("development_metrics"),
+        "best_development_checkpoint": (
+            str(development_path) if best_development is not None else None
+        ),
+        "best_development_epoch": (
+            best_development.get("epoch") if best_development is not None else None
+        ),
+        "best_development_metrics": best_development_metrics,
+        "development_gate_pass": development_gate_pass,
         "no_validation_or_test_by_request": development_loader is None,
         "development_is_evaluation_only": development_loader is not None,
         "history": str(history_path),
@@ -420,6 +453,11 @@ def main() -> int:
     print(f"last_checkpoint: {last_path}")
     if development_loader is not None:
         print(f"best_development_checkpoint: {development_path}")
+        print(
+            "development_gate_pass="
+            f"{str(development_gate_pass).lower()} "
+            f"epoch={best_development.get('epoch')}"
+        )
     print(f"history: {history_path}")
     print(f"metrics: {metrics_path}")
     return 0

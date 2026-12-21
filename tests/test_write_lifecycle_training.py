@@ -95,7 +95,7 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
 
     def test_source_caption_is_encoded_but_relation_target_is_not_input(self):
         from utility.write_lifecycle_encoding import (
-            STRUCTURAL_FEATURE_NAMES,
+            FIELD_ROLE_IDS, STRUCTURAL_FEATURE_NAMES,
             source_texts,
             structured_text_record,
         )
@@ -115,6 +115,15 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         record = structured_text_record(row)
         self.assertIn("Image: a cup of tea on a table", record["context_texts"])
         self.assertEqual(record["support_texts"], [])
+        self.assertEqual(
+            record["state_texts"], ["tea", "Preference", "A likes tea."]
+        )
+        self.assertEqual(record["state_item_ids"], [0, 0, 0])
+        self.assertEqual(record["state_role_ids"], [
+            FIELD_ROLE_IDS["CUE"],
+            FIELD_ROLE_IDS["TAG"],
+            FIELD_ROLE_IDS["CONTENT"],
+        ])
         self.assertEqual(STRUCTURAL_FEATURE_NAMES, ())
         self.assertEqual(record["structural_features"], [])
         self.assertIsInstance(record["relation_state_target"], int)
@@ -147,6 +156,66 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         )
         self.assertTrue(any(parameter.grad is not None for parameter in model.parameters()))
         self.assertFalse(any("operation_embedding" in name for name, _ in model.named_parameters()))
+        self.assertIsNotNone(model.query_to_neighbor.attention.in_proj_weight.grad)
+
+    def test_state_collation_preserves_memory_item_boundaries(self):
+        row = finalized_row(
+            "g-fields:WRITE_CONTENT", "WRITE_CONTENT", -0.2, 1.0
+        )
+        row["memory_state"].append({
+            "memory_id": "conv-1:D0:2-1",
+            "cues": ["tea", "drink"],
+            "tag": "Preference",
+            "content": "A prefers tea.",
+            "origin": "D0:2",
+            "conversation_time": "2023-12-02",
+        })
+        row["auxiliary_targets"]["relation_state"] = (
+            "TAG_MATCH_NEW_CONTENT_IN_TOPK"
+        )
+        from utility.write_lifecycle_encoding import (
+            build_bundle, collect_unique_texts, structured_text_record,
+        )
+        structured = [structured_text_record(row)]
+        texts = collect_unique_texts(structured)
+        embeddings = np.eye(len(texts), dtype=np.float32)
+        bundle = build_bundle(
+            [row], embeddings, texts, "fake", "fake-embedding",
+            storage_dtype=torch.float32,
+        )
+        dataset = IndexedLifecycleDataset(bundle)
+        batch = collate_lifecycle([dataset[0]])
+        self.assertEqual(tuple(batch["state"].shape[:3]), (1, 2, 4))
+        self.assertEqual(batch["state_item_mask"].tolist(), [[False, False]])
+        self.assertEqual(
+            batch["state_field_mask"].tolist(),
+            [[[False, False, False, True], [False, False, False, False]]],
+        )
+
+    def test_field_aware_model_accepts_an_empty_precommit_state(self):
+        row = finalized_row(
+            "g-empty:WRITE_CONTENT", "WRITE_CONTENT", 0.4, 1.0
+        )
+        row["memory_state"] = []
+        from utility.write_lifecycle_encoding import (
+            build_bundle, collect_unique_texts, structured_text_record,
+        )
+        structured = [structured_text_record(row)]
+        texts = collect_unique_texts(structured)
+        embeddings = np.eye(len(texts), dtype=np.float32)
+        bundle = build_bundle(
+            [row], embeddings, texts, "fake", "fake-embedding",
+            storage_dtype=torch.float32,
+        )
+        dataset = IndexedLifecycleDataset(bundle)
+        batch = collate_lifecycle([dataset[0]])
+        model = LifecycleUtilityModel(
+            bundle["input_dim"], factor_count=7,
+            hidden_dim=24, num_heads=4, dropout=0.0,
+        )
+        outputs = forward_batch(model, batch)
+        self.assertEqual(outputs["delta_utility"].shape, (1,))
+        self.assertTrue(torch.isfinite(outputs["delta_utility"]).all())
 
     def test_weight_transform_is_sqrt_capped_and_normalized(self):
         bundle = self.make_bundle()
@@ -284,10 +353,10 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "leakage"):
             validate_evaluation_scope(bundle, {"conv-42"}, {"conv-42"})
 
-    def test_development_selection_prioritizes_weakest_mixed_state(self):
-        def metrics(saturation_ba):
+    def test_development_selection_prioritizes_aggregate_ba_then_weakest_state(self):
+        def metrics(overall_ba, saturation_ba):
             return {
-                "balanced_accuracy": 0.88,
+                "balanced_accuracy": overall_ba,
                 "delta_mae": 0.10,
                 "critical_positive_recall": {
                     "delta_gte_0.30": {"recall": 0.96},
@@ -310,8 +379,12 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             }
 
         self.assertGreater(
-            development_selection_key(metrics(0.75)),
-            development_selection_key(metrics(0.55)),
+            development_selection_key(metrics(0.88, 0.75)),
+            development_selection_key(metrics(0.88, 0.55)),
+        )
+        self.assertGreater(
+            development_selection_key(metrics(0.84, 0.55)),
+            development_selection_key(metrics(0.83, 0.75)),
         )
 
     def test_development_bundle_accepts_pure_validation_without_leakage(self):
@@ -323,6 +396,11 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             "operation_ids": {"WRITE_CUE": 0, "WRITE_CONTENT": 1},
             "structural_feature_names": [],
             "structural_dim": 0,
+            "field_role_ids": {
+                "SOURCE": 0, "CUE": 1, "TAG": 2, "CONTENT": 3,
+            },
+            "field_role_dim": 4,
+            "state_encoding": "field-separated-with-item-binding",
         }
         train = {
             **common,

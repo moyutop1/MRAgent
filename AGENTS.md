@@ -25,6 +25,9 @@
   pre-commit retrieved Top-K state.
 - Runtime inputs are SOURCE/time, candidate, and retrieved Cue--Tag--Content
   records only.
+- Encode visible Cue, Tag, and Content as separate fields while preserving
+  memory-item binding. Semantic Cue-neighbor attention must remain active even
+  when numeric structural features are absent.
 - Gold relation state is an auxiliary target/output, never an input or one-hot
   feature. Exclude graph counts, degrees, accepted-Cue statistics, and other
   full-graph oracle shortcuts.
@@ -36,21 +39,21 @@
 - Split train/validation/test by whole conversation. Each train and test split
   must contain at least two conversations with no overlap. Validation selects
   checkpoints; untouched test never does.
-- V6 train/validation/test bundles and final online inference must use the same
-  AutoDL-local `BAAI/bge-small-en-v1.5` snapshot. Resolve it beneath
+- V7 field-aware train/validation/test bundles and final online inference must
+  use the same AutoDL-local `BAAI/bge-small-en-v1.5` snapshot. Resolve it beneath
   `/root/autodl-tmp/huggingface-cache/hub/models--BAAI--bge-small-en-v1.5`;
   do not reuse OpenRouter/OpenAI caches or mix embedding models across stages.
 
 ## Required progression
 
-1. Complete v6 paired judging, finalize, AutoDL-local BGE-small encoding,
-   WRITE training, validation selection, and one untouched-test evaluation.
+1. Re-encode the finalized v6 judgments as v7 field-aware BGE-small bundles,
+   then run WRITE training, validation selection, and held-out evaluation.
 2. Advance only if WRITE satisfies the engineering gates without an operation
    or state collapse.
 3. Construct RETRIEVE supervision with the same delta rule and seven factors,
    then jointly train the shared evaluator.
-4. Test joint generalization across unseen conversations and an independent
-   dataset.
+4. Test joint generalization across unseen conversations in LoCoMo and
+   MemoryAgentBench.
 5. Only then run end-to-end baseline, WRITE-only, RETRIEVE-only, joint and
    ablation experiments under identical answer model, prompt, Judge, data and
    retrieval budget.

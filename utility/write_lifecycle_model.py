@@ -79,6 +79,7 @@ class LifecycleUtilityModel(nn.Module):
         self.empty_state = nn.Parameter(torch.zeros(1, 1, hidden_dim))
         self.query_block = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
         self.support_block = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
+        self.state_item_block = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
         self.state_blocks = nn.ModuleList([
             MaskedAttentionBlock(hidden_dim, num_heads, dropout),
             MaskedAttentionBlock(hidden_dim, num_heads, dropout),
@@ -87,9 +88,11 @@ class LifecycleUtilityModel(nn.Module):
         self.query_to_support = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
         self.query_to_state = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
         self.query_to_context = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
+        # Semantic Cue neighbors are runtime-visible evidence and must not be
+        # disabled merely because no numeric structural features are present.
+        self.neighbor_block = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
+        self.query_to_neighbor = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
         if structural_dim:
-            self.neighbor_block = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
-            self.query_to_neighbor = MaskedAttentionBlock(hidden_dim, num_heads, dropout)
             self.structural_projection = nn.Sequential(
                 nn.Linear(structural_dim, hidden_dim),
                 nn.GELU(),
@@ -141,7 +144,8 @@ class LifecycleUtilityModel(nn.Module):
         support: torch.Tensor,
         support_mask: torch.Tensor,
         state: torch.Tensor,
-        state_mask: torch.Tensor,
+        state_field_mask: torch.Tensor,
+        state_item_mask: torch.Tensor,
         context: torch.Tensor,
         context_mask: torch.Tensor,
         neighbor: torch.Tensor,
@@ -152,33 +156,64 @@ class LifecycleUtilityModel(nn.Module):
         support = self._project(support)
         state = self._project(state)
         context = self._project(context)
-        if self.structural_dim:
-            neighbor = self._project(neighbor)
+        neighbor = self._project(neighbor)
         support, support_mask = self._install_empty_token(
             support, support_mask, self.empty_support
         )
-        state, state_mask = self._install_empty_token(
-            state, state_mask, self.empty_state
-        )
-        if self.structural_dim:
-            neighbor, neighbor_mask = self._install_empty_token(
-                neighbor, neighbor_mask, self.empty_support
-            )
 
         query = self.query_block(query, key_padding_mask=query_mask)
         support = self.support_block(support, key_padding_mask=support_mask)
+        batch_size, item_count, field_count, hidden_dim = state.shape
+        state_fields = state.reshape(
+            batch_size * item_count, field_count, hidden_dim
+        )
+        flat_field_mask = state_field_mask.reshape(
+            batch_size * item_count, field_count
+        )
+        state_fields, flat_field_mask = self._install_empty_token(
+            state_fields, flat_field_mask, self.empty_state
+        )
+        state_fields = self.state_item_block(
+            state_fields, key_padding_mask=flat_field_mask
+        )
+        item_state = self._pool(state_fields, flat_field_mask).reshape(
+            batch_size, item_count, hidden_dim
+        )
+        item_state, state_item_mask = self._install_empty_token(
+            item_state, state_item_mask, self.empty_state
+        )
         for block in self.state_blocks:
-            state = block(state, key_padding_mask=state_mask)
+            item_state = block(item_state, key_padding_mask=state_item_mask)
+        # Each field remains directly visible to cross-attention while the
+        # contextualized item vector carries its Cue--Tag--Content binding.
+        state_fields = state_fields.reshape(
+            batch_size, item_count, field_count, hidden_dim
+        ) + item_state.unsqueeze(2)
+        state = state_fields.reshape(
+            batch_size, item_count * field_count, hidden_dim
+        )
+        state_mask = (
+            state_field_mask | state_item_mask.unsqueeze(-1)
+        ).reshape(batch_size, item_count * field_count)
+        state, state_mask = self._install_empty_token(
+            state, state_mask, self.empty_state
+        )
         context = self.context_block(context, key_padding_mask=context_mask)
-        if self.structural_dim:
-            neighbor = self.neighbor_block(
-                neighbor, key_padding_mask=neighbor_mask
-            )
         query = self.query_to_support(query, support, support_mask)
         query = self.query_to_state(query, state, state_mask)
         query = self.query_to_context(query, context, context_mask)
-        if self.structural_dim:
-            query = self.query_to_neighbor(query, neighbor, neighbor_mask)
+        has_neighbors = ~neighbor_mask.all(dim=1)
+        if has_neighbors.any():
+            selected_neighbor = neighbor[has_neighbors]
+            selected_mask = neighbor_mask[has_neighbors]
+            selected_neighbor = self.neighbor_block(
+                selected_neighbor, key_padding_mask=selected_mask
+            )
+            selected_query = self.query_to_neighbor(
+                query[has_neighbors], selected_neighbor, selected_mask
+            )
+            query = query.clone()
+            query[has_neighbors] = selected_query
         pooled = self._pool(query, query_mask)
         if self.structural_dim:
             pooled = pooled + self.structural_projection(structural_features)
@@ -196,7 +231,8 @@ class LifecycleUtilityModel(nn.Module):
         support: torch.Tensor,
         support_mask: torch.Tensor,
         state: torch.Tensor,
-        state_mask: torch.Tensor,
+        state_field_mask: torch.Tensor,
+        state_item_mask: torch.Tensor,
         context: torch.Tensor,
         context_mask: torch.Tensor,
         neighbor: torch.Tensor,
@@ -226,7 +262,8 @@ class LifecycleUtilityModel(nn.Module):
                 self._select(support, indices),
                 self._select(support_mask, indices),
                 self._select(state, indices),
-                self._select(state_mask, indices),
+                self._select(state_field_mask, indices),
+                self._select(state_item_mask, indices),
                 self._select(context, indices),
                 self._select(context_mask, indices),
                 self._select(neighbor, indices),

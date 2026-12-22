@@ -105,6 +105,37 @@ class WriteLifecycleDataTests(unittest.TestCase):
         )
         self.assertEqual(events[0]["cue_candidates"], ["A", "tea"])
 
+    def test_speaker_is_an_ordinary_cue_before_retrieval(self):
+        path = self.baseline / "conv-1_keyword.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        rows[0]["sentence"][0]["keyword"] = ["tea"]
+        rows[0]["sentence"][1]["keyword"] = ["b", "coffee"]
+        rows[1]["sentence"][0]["keyword"] = []
+        jsonl(path, rows)
+        old = load_sample_events(self.dataset, self.baseline, "conv-1")
+        self.assertEqual(old[0]["cue_candidates"], ["tea"])
+        self.assertEqual(old[2]["cue_candidates"], [])
+        events = load_sample_events(
+            self.dataset, self.baseline, "conv-1", include_speaker=True
+        )
+        self.assertEqual([e["cue_candidates"] for e in events],
+                         [["tea", "A"], ["b", "coffee"], ["A"]])
+        self.assertEqual(events[0]["_normalized_cues"], {"tea", "a"})
+        groups = build_judge_groups({"conv-1": events}, state_limit=1)
+        last = [g for g in groups if g["proposal"]["origin"] == "D2:1"]
+        self.assertEqual(len(last), 2)
+        self.assertEqual(last[0]["proposal"], last[1]["proposal"])
+        self.assertEqual(last[0]["memory_state"][0]["cues"], ["tea", "A"])
+        self.assertEqual(last[0]["auxiliary_targets"]["cue_relation_states"],
+                         ["CUE_MATCH_TAG_UNSEEN_IN_TOPK"])
+
+    def test_missing_source_speaker_fails_in_speaker_mode(self):
+        rows = json.loads(self.dataset.read_text())
+        rows[0]["conversation"]["session_1"][0]["speaker"] = " "
+        self.dataset.write_text(json.dumps(rows))
+        with self.assertRaisesRegex(ValueError, "missing SOURCE speaker"):
+            load_sample_events(self.dataset, self.baseline, "conv-1", include_speaker=True)
+
     def test_groups_are_precommit_and_hide_perturbation_from_judge(self):
         events = load_sample_events(self.dataset, self.baseline, "conv-1")
         groups = build_judge_groups(

@@ -11,7 +11,58 @@ Both operations receive the same seven factor scores and a signed marginal
 utility. The operation name is structured routing metadata; it is not text and
 does not require an operation embedding.
 
-## Current v8 calibration and state-response protocol
+## Speaker Cue audit after v8
+
+To reproduce the unlabelled speaker candidate pool from the original LoCoMo
+turns and the unchanged baseline extraction, run:
+
+```bash
+python -m utility.build_write_lifecycle_data prepare \
+  --split-manifest utility/locomo_write_lifecycle_split_v6.json \
+  --include-speaker \
+  --output data/utility/write_lifecycle/locomo_mixed_groups_v9_speaker.jsonl.gz
+```
+
+The flag appends the original turn speaker to each keyword list before
+case-insensitive deduplication and retrieval. Existing Cue indices stay in
+order. Speaker is an ordinary proposed WRITE_CUE and has no automatic KEEP.
+The same event supplies historical items, so this also changes retrieval and
+counterfactual construction. Omit the flag for the original v6 preparation.
+
+Check merged question/answer rewrites against the original speaker before
+judging. Compare Top-K item IDs and same-speaker concentration with v6.
+An alternative to test is ranking on the original extracted keywords while
+still presenting speaker Cues in proposals and retrieved records. Freeze the
+same ranking policy offline and online before paying for new judgments.
+Reuse a judgment only via the paired judge's full payload and policy checks.
+Re-finalize and re-encode after any input change.
+
+## Controlled field comparison experiment
+
+Use the existing v8 train and validation bundles for both arms. Keep the
+speaker change separate so the model comparison uses identical inputs and
+labels. Train A (unchanged v8) and B (shared field comparison) from scratch
+with the same seeds, batches, loss weights, 16 epochs and selection rule.
+Use seed 7 for the first paired run, then repeat with 17 and 27.
+
+In B, compare each routed candidate field with fields of the same role in
+each visible memory item. Compare the semantic vectors before adding time or
+role features. Pool Cue matches within each item, then fuse Tag and Content
+evidence from that item before pooling across items. Retain masks for missing
+fields. Use the learned comparison in the relation branch. Never feed target
+relations or a string-match decision to the model.
+
+Compare the same case IDs at each selected epoch and also at epoch 12.
+Report natural WRITE_CONTENT BA, ROC-AUC, negative recall, critical recall,
+delta MAE, regret, relation confusion matrices and both-endpoint flip accuracy
+for each conversation. Inspect same-Tag/new-Content vs exact matches and
+cross-item vs same-item matches. If relations improve but utility does not,
+review same-state positives and negatives before changing the encoder.
+If both stall, compare pooled and token-level features of the same BGE
+snapshot on the same cases, controlling truncation and training budget.
+Keep test out of model and threshold selection.
+
+## V8 calibration and state-response protocol
 
 The runtime evaluator sees only SOURCE/time, the candidate, and the retrieved
 Cue--Tag--Content Top-K. Cue, Tag, and Content are encoded as separate fields

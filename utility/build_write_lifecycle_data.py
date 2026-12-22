@@ -93,6 +93,11 @@ def load_split_manifest(path: str | Path) -> dict[str, list[str]]:
 
 
 def command_prepare(args: argparse.Namespace) -> int:
+    output = args.output or (
+        "data/utility/write_lifecycle/locomo_groups_speaker.jsonl.gz"
+        if args.include_speaker else
+        "data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz"
+    )
     samples = args.samples
     if args.split_manifest:
         manifest = load_split_manifest(args.split_manifest)
@@ -102,17 +107,18 @@ def command_prepare(args: argparse.Namespace) -> int:
     events_by_sample = {}
     for sample_id in samples:
         events_by_sample[sample_id] = load_sample_events(
-            args.dataset, args.baseline_dir, sample_id
+            args.dataset, args.baseline_dir, sample_id,
+            include_speaker=args.include_speaker,
         )
     groups = build_judge_groups(
         events_by_sample,
         state_limit=args.state_limit,
         include_counterfactuals=not args.natural_only,
     )
-    write_jsonl(args.output, groups)
+    write_jsonl(output, groups)
     variants = Counter(group["state_variant"] for group in groups)
     print(f"schema: {SCHEMA_VERSION}")
-    print(f"saved groups: {args.output}")
+    print(f"saved groups: {output}")
     print(f"samples: {dict((key, len(value)) for key, value in events_by_sample.items())}")
     print(f"groups: {len(groups)} variants={dict(variants)}")
     print(
@@ -314,10 +320,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--split-manifest",
         help="Load the union of disjoint whole-conversation split lists.",
     )
-    prepare.add_argument(
-        "--output", default="data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz"
-    )
+    prepare.add_argument("--output", help="Destination for unlabelled groups")
     prepare.add_argument("--state-limit", type=int, default=20)
+    prepare.add_argument(
+        "--include-speaker", action="store_true",
+        help="Append the original turn speaker before Cue deduplication and "
+             "Top-K retrieval. Use a new output and rejudge changed pairs.",
+    )
     prepare.add_argument("--natural-only", action="store_true")
     prepare.set_defaults(handler=command_prepare)
 

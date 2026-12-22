@@ -29,7 +29,10 @@ semantic-similarity classifier.
 
 The memory structure is Cue--Tag--Content.
 
-- WRITE runs after extraction/rewrite and before graph commit.
+- WRITE runs after extraction/rewrite and before graph commit. Include the
+  original turn speaker once among the candidate Cues before scoring. The
+  speaker is subject to the same decision rule as every other Cue. The legacy
+  session-level scorer in agent.py still runs earlier and is not the v8 model.
 - `WRITE_CUE` evaluates one Cue -> (Tag, Content) relation.
 - `WRITE_CONTENT` evaluates Content with its Tag as one indivisible operation.
 - The two operations see the same pre-commit state and are independent;
@@ -179,26 +182,61 @@ composite of BA (30%), critical recall (35%), delta MAE progress (20%), and
 target-flip response (15%). Best-delta also uses development MAE whenever a
 development bundle is supplied.
 
-The first v8 AutoDL run is in progress; the latest supplied log contains
-epochs 1--6 (although the accompanying message called it epoch 7). This is an
-intermediate observation, not a completed result:
+The first v8 AutoDL run completed all 16 epochs. No epoch passed the three
+numeric gates. The exported validation metrics exactly match the history at
+epoch 12, selected by the highest composite. Its MAE passed, but BA and
+critical recall failed. The automatic gate does not check operation or state
+collapse. The composite rewards predicted flips on target flips, even when
+the predicted direction is wrong, and caps the MAE contribution at 0.20.
 
 | Epoch | Train BA | Development BA | Development delta MAE | Critical recall | Selection composite |
 |---:|---:|---:|---:|---:|---:|
-| 1 | `0.6697` | `0.6092` | `0.1360` | `0.9525` | `0.7437` |
 | 3 | `0.6736` | `0.5988` | `0.1533` | `0.9729` | `0.7239` |
-| 6 | `0.7875` | `0.6759` | `0.1220` | `0.7864` | `0.7849` |
+| 10 | `0.8888` | `0.7506` | `0.1092` | `0.8177` | `0.8616` |
+| 12 | `0.9012` | `0.7456` | `0.1088` | `0.8330` | `0.8706` |
+| 14 | `0.9248` | `0.7440` | `0.1053` | `0.7787` | `0.8459` |
+| 16 | `0.9322` | `0.7411` | `0.1063` | `0.7677` | `0.8405` |
 
-By epoch 6, BA and delta calibration had improved while critical recall fell
-`16.61` percentage points from epoch 1. This is consistent with an initially
-over-permissive model becoming more conservative, but it is not an acceptable
-final tradeoff. No supplied epoch passes all three gates. Continue the fixed
-16-epoch run before changing training, then diagnose natural KEEP prediction
-rate, strong-positive delta compression, operation/relation concentration and
-pair response from validation predictions. The rising composite must not be
-treated as evidence that the critical-recall regression is harmless; the
-selection rule may require a hard critical floor or bottleneck-first ranking
-after the completed run is reviewed.
+Epoch 12 validation diagnosis (25,152 records, same case IDs and delta
+targets as v7). No v8 test result was used.
+
+- BA was `0.7550` on conv-42 and `0.7420` on conv-48. Natural BA was
+  `0.6786`, MAE `0.1272`, and predicted KEEP `58.56%` vs target `44.82%`.
+  Natural rows contributed `62.79%` of total decision regret. Overall mean
+  regret fell from v7 `0.0511` to `0.0263`.
+- Natural WRITE_CONTENT BA rose only from `0.5264` to `0.5452` while its
+  counterfactual BA rose from `0.5293` to `0.7573`. Only 206/735 natural
+  negatives were rejected. For this subset, even the best diagnostic scalar
+  threshold gave BA `0.5865`. Keep the runtime rule unchanged.
+- Critical recall was 1,965/2,359. The mean critical target was `0.3854`
+  vs mean prediction `0.1536`. Of 394 misses, 264 had an incorrect relation
+  prediction. However, 3,091/4,763 false positives had a correct relation
+  prediction. Both relation recognition and within-state utility need review.
+- Of 5,430 nonzero target changes, 5,333 decreased. Always predicting a
+  decrease scores `98.21%` direction accuracy vs the model's `94.86%`.
+  Both decisions were correct on 2,683/4,013 target flips. Of the 1,330
+  failures, 666 still satisfied the default 0.05 signed difference margin.
+  The current pair-flip term constrains the difference only. On 7,146
+  unchanged targets the model flipped 1,486 times.
+
+## Post-v8 speaker preparation audit
+
+The local unlabelled trial file
+`data/utility/write_lifecycle/locomo_mixed_groups_v9_speaker.jsonl.gz` was
+prepared with `--include-speaker` and the unchanged v6 conversation manifest.
+The original LoCoMo turns are in `data/dataset_locomo.json`. The 20 baseline
+files are rewrites and keyword extractions. Across 5,882 turns, eight have
+no separate rewrite origin. Their content appears merged into earlier turns
+in conv-47 session 31 and conv-48 sessions 12 and 17. Review attribution before
+using speaker Cues for those events.
+
+The trial adds 6,271 speaker Cues to 12,129 natural proposals and projects
+143,802 paired operations. With ordinary Cue overlap scoring, 11,284 natural
+Top-K sets change and 610 natural Content relation targets change. Only 319
+pairs retain identical public judge payloads. Reuse also requires the same
+policy, model, provider and validated labels. Review retrieval concentration
+before judging. No new labels, PT bundles, training or test scores exist for
+this trial. Keep the v8 A/B model comparison separate from these data changes.
 
 ## Concise iteration history
 
@@ -211,7 +249,7 @@ after the completed run is reviewed.
 | v5 | Removed accepted-Cue/count features and introduced categorical atomic relation states plus development checkpointing. | No accepted final generalization run; this was an intermediate representation. | Gold relation state was still supplied as an input, unlike runtime. It had to become an auxiliary target derived from visible Top-K. |
 | v6 | Renamed the true second operation to `WRITE_CONTENT`; relation state is output-only; added all 4+5 states, strict multi-conversation splits, shared cache across splits, and validation-only checkpoint selection. | Epoch-18 train BA `0.8875`, validation BA `0.5740`, test BA `0.6004`; relation accuracy `0.3868`, sign-flip pair accuracy `0.1882`. | Semantic Cue neighbors were dead when structural features were empty, state fields were flattened into one vector, auxiliary CE dominated the small-regression losses, and checkpoint selection over-prioritized the weakest noisy variant. |
 | v7 | Always-on semantic Cue-neighbor attention; field-separated Cue/Tag/Content state with item binding; Huber beta `0.05`; relation weight `0.05`; aggregate-first validation selection. | Epoch-12 validation BA `0.5862`, critical recall `0.3777`, delta MAE `0.1162`, relation accuracy `0.4066`, pair flip response `0.1331`. | The model remained negatively calibrated, barely reacted to state changes, collapsed rare relation states, and selected later BA gains despite falling critical recall. |
-| v8 | Operation-label data weights; natural-first pointwise weighting; bounded critical/pair emphasis; balanced relation CE; candidate+Top-K relation branch fused into SOURCE-aware utility; composite development selection. | First AutoDL run in progress. Through epoch 6, development BA improved `0.6092 -> 0.6759` and MAE `0.1360 -> 0.1220`, while critical recall fell `0.9525 -> 0.7864`; no epoch yet passes all gates. | Finish 16 epochs and inspect validation predictions before changing losses or selection; do not increase capacity or add RETRIEVE/MemoryAgentBench data yet. |
+| v8 | Operation-label weights, natural-first training, balanced relation CE, relation fusion and composite selection. | Completed 16 epochs. Selected epoch 12 failed validation with BA `0.7456`, MAE `0.1088`, critical recall `0.8330`, relation accuracy `0.6257` and correct flip pairs `0.6686`. | Investigate natural WRITE_CONTENT discrimination, cross-conversation relation errors and pair endpoint signs before advancing beyond WRITE. |
 
 ## Environment and artifact policy
 

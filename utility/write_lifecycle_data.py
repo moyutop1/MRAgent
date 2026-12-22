@@ -178,8 +178,10 @@ def load_sample_events(
     dataset_path: Path | str,
     baseline_dir: Path | str,
     sample_id: str,
+    *,
+    include_speaker: bool = False,
 ) -> list[dict]:
-    """Load and strictly align rewrite, keyword, and original LoCoMo rows."""
+    """Align original turns with events. Keep keyword-only mode for v6 replay."""
     raw_samples = load_raw_samples(dataset_path)
     if sample_id not in raw_samples:
         raise ValueError(f"{sample_id} is not present in {dataset_path}")
@@ -240,9 +242,15 @@ def load_sample_events(
                 raise ValueError(f"{sample_id} {local_id} has empty content")
             if not str(event.get("tag") or "").strip():
                 raise ValueError(f"{sample_id} {local_id} has empty tag")
-            cues = deduplicate_cues(
-                keyword_by_id[local_id].get("keyword") or []
-            )
+            keywords_for_event = keyword_by_id[local_id].get("keyword") or []
+            if include_speaker:
+                # Append before indexing so all prior items, retrieval and
+                # counterfactuals use the same candidates as the current event.
+                speaker = turns[origins[0]].get("speaker")
+                if not isinstance(speaker, str) or not speaker.strip():
+                    raise ValueError(f"{sample_id} {local_id} missing SOURCE speaker")
+                keywords_for_event = [*keywords_for_event, speaker]
+            cues = deduplicate_cues(keywords_for_event)
             content = " ".join(str(event["text"]).split())
             tag = " ".join(str(event["tag"]).split())
             result.append({

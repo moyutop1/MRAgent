@@ -179,6 +179,27 @@ composite of BA (30%), critical recall (35%), delta MAE progress (20%), and
 target-flip response (15%). Best-delta also uses development MAE whenever a
 development bundle is supplied.
 
+The first v8 AutoDL run is in progress; the latest supplied log contains
+epochs 1--6 (although the accompanying message called it epoch 7). This is an
+intermediate observation, not a completed result:
+
+| Epoch | Train BA | Development BA | Development delta MAE | Critical recall | Selection composite |
+|---:|---:|---:|---:|---:|---:|
+| 1 | `0.6697` | `0.6092` | `0.1360` | `0.9525` | `0.7437` |
+| 3 | `0.6736` | `0.5988` | `0.1533` | `0.9729` | `0.7239` |
+| 6 | `0.7875` | `0.6759` | `0.1220` | `0.7864` | `0.7849` |
+
+By epoch 6, BA and delta calibration had improved while critical recall fell
+`16.61` percentage points from epoch 1. This is consistent with an initially
+over-permissive model becoming more conservative, but it is not an acceptable
+final tradeoff. No supplied epoch passes all three gates. Continue the fixed
+16-epoch run before changing training, then diagnose natural KEEP prediction
+rate, strong-positive delta compression, operation/relation concentration and
+pair response from validation predictions. The rising composite must not be
+treated as evidence that the critical-recall regression is harmless; the
+selection rule may require a hard critical floor or bottleneck-first ranking
+after the completed run is reviewed.
+
 ## Concise iteration history
 
 | Iteration | What changed | Key result | Why the next change was needed |
@@ -190,7 +211,7 @@ development bundle is supplied.
 | v5 | Removed accepted-Cue/count features and introduced categorical atomic relation states plus development checkpointing. | No accepted final generalization run; this was an intermediate representation. | Gold relation state was still supplied as an input, unlike runtime. It had to become an auxiliary target derived from visible Top-K. |
 | v6 | Renamed the true second operation to `WRITE_CONTENT`; relation state is output-only; added all 4+5 states, strict multi-conversation splits, shared cache across splits, and validation-only checkpoint selection. | Epoch-18 train BA `0.8875`, validation BA `0.5740`, test BA `0.6004`; relation accuracy `0.3868`, sign-flip pair accuracy `0.1882`. | Semantic Cue neighbors were dead when structural features were empty, state fields were flattened into one vector, auxiliary CE dominated the small-regression losses, and checkpoint selection over-prioritized the weakest noisy variant. |
 | v7 | Always-on semantic Cue-neighbor attention; field-separated Cue/Tag/Content state with item binding; Huber beta `0.05`; relation weight `0.05`; aggregate-first validation selection. | Epoch-12 validation BA `0.5862`, critical recall `0.3777`, delta MAE `0.1162`, relation accuracy `0.4066`, pair flip response `0.1331`. | The model remained negatively calibrated, barely reacted to state changes, collapsed rare relation states, and selected later BA gains despite falling critical recall. |
-| v8 | Operation-label data weights; natural-first pointwise weighting; bounded critical/pair emphasis; balanced relation CE; candidate+Top-K relation branch fused into SOURCE-aware utility; composite development selection. | Implementation complete; new AutoDL finalization, encoding, and training pending. | Test whether calibration and state response improve before increasing capacity or adding RETRIEVE/MemoryAgentBench data. |
+| v8 | Operation-label data weights; natural-first pointwise weighting; bounded critical/pair emphasis; balanced relation CE; candidate+Top-K relation branch fused into SOURCE-aware utility; composite development selection. | First AutoDL run in progress. Through epoch 6, development BA improved `0.6092 -> 0.6759` and MAE `0.1360 -> 0.1220`, while critical recall fell `0.9525 -> 0.7864`; no epoch yet passes all gates. | Finish 16 epochs and inspect validation predictions before changing losses or selection; do not increase capacity or add RETRIEVE/MemoryAgentBench data yet. |
 
 ## Environment and artifact policy
 

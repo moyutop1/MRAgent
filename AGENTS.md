@@ -63,4 +63,6 @@ Working WRITE gates: balanced accuracy >= `0.85`, delta MAE <= `0.12`, recall
 >= `0.95` for targets with `delta_utility >= 0.30`, and no severe
 per-operation/per-relation-state collapse. Always inspect pair response,
 critical recall and magnitude-weighted decision regret, not aggregate accuracy
-alone.
+alone. The development selection composite is only a ranking aid: an increase
+must not be described as improvement if it hides a material critical-recall
+decline, and it never substitutes for reporting every gate separately.

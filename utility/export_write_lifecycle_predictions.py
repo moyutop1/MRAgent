@@ -25,6 +25,8 @@ def validate_compatibility(bundle: dict, checkpoint: dict) -> None:
             "v8 relation-aware evaluation requires checkpoint v5 retraining"
         )
     config = checkpoint.get("config") or {}
+    if (config.get("comparison") == "token") != ("token_alignment" in bundle):
+        raise ValueError("checkpoint and bundle token alignment mismatch")
     if int(config.get("input_dim", -1)) != int(bundle["input_dim"]):
         raise ValueError(
             f"checkpoint input_dim={config.get('input_dim')} but "

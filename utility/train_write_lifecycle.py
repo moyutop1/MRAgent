@@ -143,7 +143,7 @@ def validate_development_bundle(train_bundle: dict, development_bundle: dict) ->
     for field in (
         "embedding_provider", "embedding_model", "input_dim", "factor_names",
         "operation_ids", "structural_feature_names", "structural_dim",
-        "field_role_ids", "field_role_dim", "state_encoding",
+        "field_role_ids", "field_role_dim", "state_encoding", "alignment_version",
     ):
         if train_bundle.get(field) != development_bundle.get(field):
             raise ValueError(f"training/development {field} mismatch")
@@ -162,6 +162,7 @@ def main() -> int:
         ),
     )
     parser.add_argument("--output", required=True)
+    parser.add_argument("--comparison", choices=("none", "field", "token"), default="none")
     parser.add_argument("--hidden-dim", type=int, default=384)
     parser.add_argument("--heads", type=int, default=6)
     parser.add_argument("--dropout", type=float, default=0.1)
@@ -226,6 +227,8 @@ def main() -> int:
     )
     bundle = torch.load(args.data, map_location="cpu", weights_only=False)
     dataset = IndexedLifecycleDataset(bundle)
+    if (args.comparison == "token") != (dataset.alignment is not None):
+        raise ValueError("use token-aligned PT only with --comparison token")
     if any(record.get("split") != "train" for record in bundle["records"]):
         raise ValueError("this all-train command requires every record split=train")
     pair_sampler = PairBatchSampler(
@@ -269,6 +272,7 @@ def main() -> int:
         dropout=args.dropout,
         structural_dim=dataset.structural_dim,
         relation_state_count=len(bundle["relation_state_ids"]),
+        comparison=args.comparison,
     ).to(device)
     if any("operation_embedding" in name for name, _ in model.named_parameters()):
         raise RuntimeError("lifecycle model must not contain an operation embedding")
@@ -460,6 +464,8 @@ def main() -> int:
             "field_role_ids": bundle.get("field_role_ids"),
         }
         torch.save(checkpoint, last_path)
+        if epoch == 12 and args.comparison != "none":
+            torch.save(checkpoint, output.with_suffix(".epoch12.pt"))
         delta_selection_metrics = development_metrics or train_metrics
         if delta_selection_metrics["delta_mae"] < best_delta:
             best_delta = delta_selection_metrics["delta_mae"]

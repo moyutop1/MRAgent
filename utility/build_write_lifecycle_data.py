@@ -93,7 +93,12 @@ def load_split_manifest(path: str | Path) -> dict[str, list[str]]:
 
 
 def command_prepare(args: argparse.Namespace) -> int:
+    reviews = None
+    if args.reviewed_answers:
+        reviews = json.loads(Path(args.reviewed_answers).read_text(encoding="utf-8"))
     output = args.output or (
+        "data/utility/write_lifecycle/locomo_groups_reviewed.jsonl.gz"
+        if reviews else
         "data/utility/write_lifecycle/locomo_groups_speaker.jsonl.gz"
         if args.include_speaker else
         "data/utility/write_lifecycle/locomo_26_41_groups_v2.jsonl.gz"
@@ -109,6 +114,7 @@ def command_prepare(args: argparse.Namespace) -> int:
         events_by_sample[sample_id] = load_sample_events(
             args.dataset, args.baseline_dir, sample_id,
             include_speaker=args.include_speaker,
+            reviewed_answers=reviews,
         )
     groups = build_judge_groups(
         events_by_sample,
@@ -322,6 +328,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     prepare.add_argument("--output", help="Destination for unlabelled groups")
     prepare.add_argument("--state-limit", type=int, default=20)
+    prepare.add_argument("--reviewed-answers", help="Reviewed answer-only rewrite JSON")
     prepare.add_argument(
         "--include-speaker", action="store_true",
         help="Append the original turn speaker before Cue deduplication and "

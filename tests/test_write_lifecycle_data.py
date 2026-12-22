@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import tempfile
 import unittest
@@ -135,6 +136,23 @@ class WriteLifecycleDataTests(unittest.TestCase):
         self.dataset.write_text(json.dumps(rows))
         with self.assertRaisesRegex(ValueError, "missing SOURCE speaker"):
             load_sample_events(self.dataset, self.baseline, "conv-1", include_speaker=True)
+
+    def test_answer_review_preserves_anchor_and_uses_answer_speaker(self):
+        review = {"conv-1:D1:1-1": {
+            "origin": "D1:1", "evidence": "D1:2", "speaker": "B",
+            "text": "B likes coffee.", "cues": ["coffee"],
+            "original_sha256": hashlib.sha256(b"A likes tea.").hexdigest(),
+        }}
+        events = load_sample_events(self.dataset, self.baseline, "conv-1",
+                                    include_speaker=True, reviewed_answers=review)
+        group = build_judge_groups({"conv-1": events})[0]
+        self.assertEqual(group["proposal"]["origin"], "D1:1")
+        self.assertEqual(group["source"]["origin"], "D1:2")
+        self.assertEqual(group["proposal"]["cues"], ["coffee", "B"])
+        self.assertEqual(group["proposal"]["content"], "B likes coffee.")
+        review["conv-1:D1:1-1"]["speaker"] = "A"
+        with self.assertRaisesRegex(ValueError, "stale answer"):
+            load_sample_events(self.dataset, self.baseline, "conv-1", reviewed_answers=review)
 
     def test_groups_are_precommit_and_hide_perturbation_from_judge(self):
         events = load_sample_events(self.dataset, self.baseline, "conv-1")

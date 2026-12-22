@@ -42,6 +42,50 @@ class MaskedAttentionBlock(nn.Module):
         return query + self.dropout(self.feed_forward(self.norm_ff(query)))
 
 
+class FieldComparison(nn.Module):
+    """Match equal field roles, then combine evidence inside each item."""
+
+    def __init__(self, semantic_dim: int, hidden: int):
+        super().__init__()
+        self.reduce = nn.Linear(semantic_dim, 32, bias=False)
+        self.compare = nn.Sequential(nn.Linear(32 * 4 + 5, 48), nn.GELU())
+        self.combine = nn.Sequential(nn.Linear(48 * 3, hidden), nn.GELU())
+        self.norm = nn.LayerNorm(hidden)
+
+    def forward(self, fields, field_mask, state, state_mask, alignment):
+        # Last ten dimensions are time (6) and SOURCE/Cue/Tag/Content (4).
+        roles = fields[..., -3:].masked_fill(field_mask.unsqueeze(-1), 0)
+        candidate = roles.transpose(1, 2) @ fields[..., :-10]
+        present = roles.sum(1) > 0
+        memory_roles = state[..., -3:].bool() & present[:, None, None, :]
+        memory_roles = memory_roles & ~state_mask.unsqueeze(-1)
+        left = F.normalize(candidate, dim=-1)
+        right = F.normalize(state[..., :-10], dim=-1)
+        # One routed candidate per role. A Content operation has no Cue.
+        batch, items, width = state.shape[:3]
+        role = memory_roles.reshape(batch, -1, 3).to(left.dtype)
+        selected = (role @ left).reshape_as(right)
+        sim = (selected * right).sum(-1, keepdim=True)
+        a = self.reduce(selected)
+        b = self.reduce(right)
+        if alignment is None:
+            alignment = sim.new_zeros(batch, items, width, 4)
+        match = self.compare(torch.cat(
+            (a, b, (a - b).abs(), a * b, sim, alignment), -1
+        ))
+        pooled = []
+        floor = torch.finfo(match.dtype).min
+        for mask in memory_roles.unbind(-1):
+            value = match.masked_fill(~mask.unsqueeze(-1), floor).amax(2)
+            pooled.append(value.masked_fill(~mask.any(2, keepdim=True), 0))
+        items = self.combine(torch.cat(pooled, -1))
+        valid = memory_roles.any(-1).any(-1)
+        out = items.masked_fill(~valid.unsqueeze(-1), floor).amax(1)
+        return self.norm(out.masked_fill(~valid.any(1, keepdim=True), 0)).masked_fill(
+            ~valid.any(1, keepdim=True), 0
+        )
+
+
 class LifecycleUtilityModel(nn.Module):
     """One shared scorer for WRITE_CUE and WRITE_CONTENT.
 
@@ -62,6 +106,7 @@ class LifecycleUtilityModel(nn.Module):
         structural_dim: int = 0,
         relation_state_count: int = 9,
         cue_relation_state_count: int = 4,
+        comparison: str = "none",
     ):
         super().__init__()
         if hidden_dim % num_heads:
@@ -119,6 +164,11 @@ class LifecycleUtilityModel(nn.Module):
         self.factor_head = nn.Linear(hidden_dim, factor_count)
         self.utility_head = nn.Linear(hidden_dim + factor_count, 1)
         self.relation_head = nn.Linear(hidden_dim, relation_state_count)
+        if comparison not in {"none", "field", "token"}:
+            raise ValueError("unknown comparison mode")
+        self.comparison = comparison
+        if comparison != "none":
+            self.field_comparison = FieldComparison(input_dim - 10, hidden_dim)
 
     def _project(self, value: torch.Tensor) -> torch.Tensor:
         return F.layer_norm(
@@ -163,7 +213,14 @@ class LifecycleUtilityModel(nn.Module):
         neighbor: torch.Tensor,
         neighbor_mask: torch.Tensor,
         structural_features: torch.Tensor,
+        alignment: torch.Tensor | None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        comparison = None
+        if self.comparison != "none":
+            comparison = self.field_comparison(
+                torch.cat((query, support), 1), torch.cat((query_mask, support_mask), 1),
+                state, state_field_mask, alignment,
+            )
         query = self._project(query)
         support = self._project(support)
         state = self._project(state)
@@ -225,6 +282,8 @@ class LifecycleUtilityModel(nn.Module):
             query = query.clone()
             query[has_neighbors] = selected_query
         relation_pooled = self._pool(query, query_mask)
+        if comparison is not None:
+            relation_pooled = relation_pooled + comparison
         if self.structural_dim:
             relation_pooled = relation_pooled + self.structural_projection(
                 structural_features
@@ -268,7 +327,10 @@ class LifecycleUtilityModel(nn.Module):
         neighbor_mask: torch.Tensor,
         structural_features: torch.Tensor,
         operation: torch.Tensor,
+        alignment: torch.Tensor | None = None,
     ) -> dict[str, torch.Tensor]:
+        if (self.comparison == "token") != (alignment is not None):
+            raise ValueError("token alignment data and checkpoint comparison mode disagree")
         if operation.ndim != 1 or operation.shape[0] != query.shape[0]:
             raise ValueError("operation must contain one route id per batch row")
         unknown = set(operation.detach().cpu().tolist()) - {0, 1}
@@ -298,6 +360,7 @@ class LifecycleUtilityModel(nn.Module):
                 self._select(neighbor, indices),
                 self._select(neighbor_mask, indices),
                 self._select(structural_features, indices),
+                self._select(alignment, indices) if alignment is not None else None,
             )
             route_indices.append(indices)
             route_factors.append(route_outputs[0])
@@ -333,4 +396,5 @@ class LifecycleUtilityModel(nn.Module):
             "structural_dim": self.structural_dim,
             "relation_state_count": self.relation_state_count,
             "cue_relation_state_count": self.cue_relation_state_count,
+            "comparison": self.comparison,
         }

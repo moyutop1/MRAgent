@@ -94,6 +94,48 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             weight_mode="sqrt", weight_cap=5.0, storage_dtype=torch.float32,
         )
 
+    def test_bc_forward_backward_and_export_config(self):
+        from utility.write_token_alignment import ALIGNMENT_VERSION, compute_alignment
+        from types import SimpleNamespace
+
+        def tokenize(lines, **kw):
+            if kw.get("return_length"):
+                return {"length": [len(s.split()) + 2 for s in lines]}
+            sequences = [[1] + [len(w) + 2 for w in s.split()] + [2] for s in lines]
+            ids = torch.nn.utils.rnn.pad_sequence(
+                [torch.tensor(s) for s in sequences], batch_first=True)
+            return {"input_ids": ids, "attention_mask": ids.ne(0),
+                    "special_tokens_mask": ids.le(2) & ids.ne(0)}
+
+        def encode(input_ids, attention_mask):
+            return SimpleNamespace(last_hidden_state=torch.stack(
+                [input_ids.float(), torch.ones_like(input_ids)], dim=-1))
+
+        for mode in ("field", "token"):
+            bundle = self.make_bundle()
+            if mode == "token":
+                bundle["token_alignment"] = compute_alignment(
+                    bundle, encode, tokenize, torch.device("cpu"), 2)
+                bundle["alignment_version"] = ALIGNMENT_VERSION
+                self.assertEqual(bundle["token_alignment"].shape, (6, 4))
+                self.assertTrue(bundle["token_alignment"][3].eq(0).all())
+            dataset = IndexedLifecycleDataset(bundle)
+            batch = collate_lifecycle([dataset[0], dataset[1]])
+            model = LifecycleUtilityModel(dataset.input_dim, hidden_dim=16,
+                                          num_heads=2, comparison=mode, dropout=0)
+            out = forward_batch(model, batch)
+            out["delta_utility"].sum().backward()
+            self.assertGreater(model.field_comparison.compare[0].weight.grad.abs().sum(), 0)
+            restored = LifecycleUtilityModel(**model.checkpoint_config())
+            restored.load_state_dict(model.state_dict())
+            self.assertTrue(torch.allclose(out["delta_utility"],
+                                           forward_batch(restored, batch)["delta_utility"]))
+            if mode == "token":
+                self.assertGreater(model.field_comparison.compare[0].weight.grad[:, -4:].abs().sum(), 0)
+            empty = dict(dataset[0], state_items=[])
+            self.assertTrue(torch.isfinite(forward_batch(
+                model, collate_lifecycle([empty]))["delta_utility"]).all())
+
     def test_source_caption_is_encoded_but_relation_target_is_not_input(self):
         from utility.write_lifecycle_encoding import (
             FIELD_ROLE_IDS, STRUCTURAL_FEATURE_NAMES,

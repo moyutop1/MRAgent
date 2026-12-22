@@ -31,6 +31,16 @@ class IndexedLifecycleDataset(Dataset):
         self.input_dim = int(bundle["input_dim"])
         self.field_role_dim = int(bundle.get("field_role_dim", 0))
         self.structural_dim = int(bundle.get("structural_dim", 0))
+        self.alignment = bundle.get("token_alignment")
+        if self.alignment is not None:
+            from utility.write_token_alignment import ALIGNMENT_VERSION
+            if bundle.get("alignment_version") != ALIGNMENT_VERSION:
+                raise ValueError("unsupported token alignment")
+            self.offsets = [0]
+            for row in self.records:
+                self.offsets.append(self.offsets[-1] + len(row["state_indices"]))
+            if tuple(self.alignment.shape) != (self.offsets[-1], 4):
+                raise ValueError("invalid token alignment size")
 
     def __len__(self) -> int:
         return len(self.records)
@@ -50,6 +60,9 @@ class IndexedLifecycleDataset(Dataset):
     def __getitem__(self, index: int) -> dict:
         record = self.records[index]
         state = self._features(record, "state")
+        if self.alignment is not None:
+            alignment = self.alignment[self.offsets[index]:self.offsets[index + 1]]
+            state = torch.cat((state, alignment.float()), dim=1)
         item_ids = record.get("state_item_ids") or []
         state_items = [
             state[
@@ -75,6 +88,7 @@ class IndexedLifecycleDataset(Dataset):
         else:
             neighbor = torch.empty((0, self.input_dim), dtype=torch.float32)
         return {
+            "has_alignment": self.alignment is not None,
             "query": self._features(record, "query"),
             "support": self._features(record, "support"),
             "state_items": state_items,
@@ -178,13 +192,21 @@ def collate_lifecycle(batch: Sequence[dict]) -> dict:
         result[field], result[f"{field}_mask"] = _pad_sequences(
             [item[field] for item in batch]
         )
+    prototype = batch[0]["query"]
+    aligned = batch[0].get("has_alignment", False)
+    if aligned:
+        prototype = prototype.new_empty(0, prototype.shape[1] + 4)
     (
         result["state"],
         result["state_field_mask"],
         result["state_item_mask"],
     ) = _pad_state_items(
-        [item["state_items"] for item in batch], batch[0]["query"]
+        [item["state_items"] for item in batch], prototype
     )
+    if aligned:
+        result["state"], result["alignment"] = result["state"].split(
+            [prototype.shape[1] - 4, 4], dim=-1
+        )
     result.update({
         "operation": torch.tensor([item["operation"] for item in batch], dtype=torch.long),
         "factor_targets": torch.stack([item["factor_targets"] for item in batch]),
@@ -223,6 +245,7 @@ def forward_batch(model, batch: dict) -> dict:
         batch["neighbor"], batch["neighbor_mask"],
         batch["structural_features"],
         batch["operation"],
+        alignment=batch.get("alignment"),
     )
 
 

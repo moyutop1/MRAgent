@@ -238,6 +238,25 @@ policy, model, provider and validated labels. Review retrieval concentration
 before judging. No new labels, PT bundles, training or test scores exist for
 this trial. Keep the v8 A/B model comparison separate from these data changes.
 
+## Reviewed answers and v8 B/C controls
+
+For merged question/answer events the proposal origin remains the question
+anchor. The actual answer supplies the evidence turn and speaker. For
+example, conv-47:D31:3-1 retains D31:3 and uses John's D31:4 as SOURCE.
+The optional reviewed answer file covers 43 manually checked cases from the
+baseline extraction. The reviewed speaker trial has 24,258 groups and
+143,460 projected operations. It is unlabelled and separate from v8.
+Do not infer that all retrieved history was previously useful. Of 48,000
+natural validation Top-K appearances in v8, 15,240 had a nonpositive
+WRITE_CONTENT target on first proposal. This says nothing definitive about
+their later retrieval utility or about each associated Cue.
+
+Run B (learned role-aligned field comparison) and C (B plus frozen
+bidirectional token matching from the same BGE snapshot) on the original v8
+train/validation bundles. The runner is utility.run_write_bc. No full AutoDL
+results for these arms have been reported. Do not change their data, gates
+or pair losses when comparing them with A. See utility/WRITE_LIFECYCLE_DATA.md.
+
 ## Concise iteration history
 
 | Iteration | What changed | Key result | Why the next change was needed |

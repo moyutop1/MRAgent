@@ -13,6 +13,23 @@ does not require an operation embedding.
 
 ## Speaker Cue audit after v8
 
+For the reviewed variant retain each question's proposal `origin` and event ID.
+The answer turn supplies `source.origin`, speaker and caption. These can
+differ from the question's anchor. Run after B/C in the full checkout:
+
+```bash
+python -m utility.build_write_lifecycle_data prepare \
+  --split-manifest utility/locomo_write_lifecycle_split_v6.json \
+  --include-speaker --reviewed-answers utility/locomo_reviewed_answers.json \
+  --output data/utility/write_lifecycle/locomo_mixed_groups_v9_reviewed_speaker.jsonl.gz
+```
+
+The 43 curated answers apply to these baseline rewrites only. The loader
+checks the old text hash and the evidence turn before replacing any text or
+Cues in memory. Use the answer's speaker when scoring these events. This
+assumes the entire session is available. A streaming writer must wait until
+the answer arrives. Historical Top-K still comes from all prior proposals.
+
 To reproduce the unlabelled speaker candidate pool from the original LoCoMo
 turns and the unchanged baseline extraction, run:
 
@@ -38,6 +55,27 @@ Reuse a judgment only via the paired judge's full payload and policy checks.
 Re-finalize and re-encode after any input change.
 
 ## Controlled field comparison experiment
+
+From the repo containing the original v8 bundles, run either arm or both:
+
+```bash
+python -u -m utility.run_write_bc --root "$PWD" --arms B C --seeds 7
+```
+
+The runner reads only the train and validation v8 PT files. For C it loads
+the exact local snapshot recorded in each PT via Transformers, computes
+contextual token vectors for unique candidate and memory fields, and caches
+their bidirectional maximum cosine matches (mean and minimum per direction).
+Special tokens and padding are excluded. It reports how many unique fields
+exceed the 128-token cap. Both arms share identical comparison layers. B sets
+the four token features to zero. C adds frozen late interaction to B. It
+does not fine-tune BGE or jointly encode two texts as a cross-encoder.
+
+Each arm exports best-development and epoch-12 predictions and metrics plus
+summary.json under result/utility/write_bc_v8/{B,C}_seed7. A completed seed
+is skipped. An interrupted training run restarts from epoch 1. Use
+`--seeds 17 27` for additional runs. Keep the output folder specific to
+this v8 snapshot and comparison implementation.
 
 Use the existing v8 train and validation bundles for both arms. Keep the
 speaker change separate so the model comparison uses identical inputs and

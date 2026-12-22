@@ -180,6 +180,7 @@ def load_sample_events(
     sample_id: str,
     *,
     include_speaker: bool = False,
+    reviewed_answers: Mapping | None = None,
 ) -> list[dict]:
     """Align original turns with events. Keep keyword-only mode for v6 replay."""
     raw_samples = load_raw_samples(dataset_path)
@@ -198,6 +199,10 @@ def load_sample_events(
 
     result = []
     seen_ids = set()
+    reviews = {
+        key: value for key, value in (reviewed_answers or {}).items()
+        if key.startswith(sample_id + ":")
+    }
     for session_index, (rewrite_row, keyword_row) in enumerate(
         zip(rewrites, keywords), 1
     ):
@@ -243,15 +248,29 @@ def load_sample_events(
             if not str(event.get("tag") or "").strip():
                 raise ValueError(f"{sample_id} {local_id} has empty tag")
             keywords_for_event = keyword_by_id[local_id].get("keyword") or []
+            content = " ".join(str(event["text"]).split())
+            source = turns[origins[0]]
+            review = reviews.pop(f"{sample_id}:{local_id}", None)
+            if review:
+                # Retain the question's stable anchor, but ground the fact
+                # (including speaker and caption) in the actual answer turn.
+                evidence = turns.get(review["evidence"])
+                if (review["origin"] != origins[0] or not evidence
+                        or evidence["speaker"] != review["speaker"]
+                        or review["evidence"] not in {t["origin"] for t in source["context"]}
+                        or hashlib.sha256(content.encode()).hexdigest() != review["original_sha256"]):
+                    raise ValueError(f"{sample_id} {local_id} stale answer review")
+                source = evidence
+                content = review["text"]
+                keywords_for_event = review["cues"]
             if include_speaker:
                 # Append before indexing so all prior items, retrieval and
                 # counterfactuals use the same candidates as the current event.
-                speaker = turns[origins[0]].get("speaker")
+                speaker = source.get("speaker")
                 if not isinstance(speaker, str) or not speaker.strip():
                     raise ValueError(f"{sample_id} {local_id} missing SOURCE speaker")
                 keywords_for_event = [*keywords_for_event, speaker]
             cues = deduplicate_cues(keywords_for_event)
-            content = " ".join(str(event["text"]).split())
             tag = " ".join(str(event["tag"]).split())
             result.append({
                 "memory_id": f"{sample_id}:{local_id}",
@@ -263,7 +282,7 @@ def load_sample_events(
                 "origin": origins[0],
                 "conversation_time": event.get("time")
                 or session.get("conversation_time"),
-                "source": turns[origins[0]],
+                "source": source,
                 "cue_candidates": cues,
                 "tag": tag,
                 "content": content,
@@ -276,6 +295,8 @@ def load_sample_events(
                 "_normalized_tag": normalized_text(tag),
                 "_content_tokens": tokens(content),
             })
+    if reviews:
+        raise ValueError(f"missing reviewed events: {sorted(reviews)}")
     return result
 
 

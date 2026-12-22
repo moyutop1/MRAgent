@@ -39,14 +39,15 @@
 - Split train/validation/test by whole conversation. Each train and test split
   must contain at least two conversations with no overlap. Validation selects
   checkpoints; untouched test never does.
-- V7 field-aware train/validation/test bundles and final online inference must
+- V8 field-aware train/validation/test bundles and final online inference must
   use the same AutoDL-local `BAAI/bge-small-en-v1.5` snapshot. Resolve it beneath
   `/root/autodl-tmp/huggingface-cache/hub/models--BAAI--bge-small-en-v1.5`;
   do not reuse OpenRouter/OpenAI caches or mix embedding models across stages.
 
 ## Required progression
 
-1. Re-encode the finalized v6 judgments as v7 field-aware BGE-small bundles,
+1. Re-finalize the unchanged v6 judgments with operation-label balancing and
+   re-encode them as v8 field-aware BGE-small bundles,
    then run WRITE training, validation selection, and held-out evaluation.
 2. Advance only if WRITE satisfies the engineering gates without an operation
    or state collapse.

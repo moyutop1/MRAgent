@@ -11,7 +11,7 @@ Both operations receive the same seven factor scores and a signed marginal
 utility. The operation name is structured routing metadata; it is not text and
 does not require an operation embedding.
 
-## Current v7 field-aware mixed-conversation protocol
+## Current v8 calibration and state-response protocol
 
 The runtime evaluator sees only SOURCE/time, the candidate, and the retrieved
 Cue--Tag--Content Top-K. Cue, Tag, and Content are encoded as separate fields
@@ -37,8 +37,9 @@ python -m utility.build_locomo_baseline_graphs \
   --samples conv-30 conv-43 conv-44 conv-47 conv-48 conv-49 conv-50
 ```
 
-The v6 judged/final JSONL remains valid for v7; do not re-judge it. The commands
-below document how it was produced if regeneration is ever required:
+The v6 judged output remains valid; do not re-judge it. V8 must be finalized
+again with operation+label weights so tiny operation/state/label cells no
+longer receive extreme weights:
 
 ```bash
 python -m utility.build_write_lifecycle_data prepare \
@@ -54,9 +55,9 @@ python -m utility.rejudge_write_lifecycle_pairs \
 python -m utility.build_write_lifecycle_data finalize \
   --input data/utility/write_lifecycle/locomo_mixed_judged_v6_deepseek.jsonl \
   --prepared-input data/utility/write_lifecycle/locomo_mixed_groups_v6.jsonl.gz \
-  --output data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
+  --output data/utility/write_lifecycle/locomo_mixed_final_v8.jsonl \
   --split-manifest utility/locomo_write_lifecycle_split_v6.json \
-  --balance-mode operation-state-label
+  --balance-mode operation-label
 ```
 
 Encode train, validation, and test on AutoDL with the same local BGE-small
@@ -74,20 +75,20 @@ export LOCAL_EMBEDDING_BATCH_SIZE=128
 
 ```bash
 python -m utility.encode_write_lifecycle_data \
-  --input data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
-  --split train --output data/utility/write_lifecycle/locomo_mixed_train_v7_fieldwise_bge_small.pt \
+  --input data/utility/write_lifecycle/locomo_mixed_final_v8.jsonl \
+  --split train --output data/utility/write_lifecycle/locomo_mixed_train_v8_fieldwise_bge_small.pt \
   --cache data/utility/write_lifecycle/locomo_mixed_v7_fieldwise_bge_small.embeddings.pt \
   --batch-size 128
 
 python -m utility.encode_write_lifecycle_data \
-  --input data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
-  --split validation --output data/utility/write_lifecycle/locomo_mixed_validation_v7_fieldwise_bge_small.pt \
+  --input data/utility/write_lifecycle/locomo_mixed_final_v8.jsonl \
+  --split validation --output data/utility/write_lifecycle/locomo_mixed_validation_v8_fieldwise_bge_small.pt \
   --cache data/utility/write_lifecycle/locomo_mixed_v7_fieldwise_bge_small.embeddings.pt \
   --batch-size 128
 
 python -m utility.encode_write_lifecycle_data \
-  --input data/utility/write_lifecycle/locomo_mixed_final_v6.jsonl \
-  --split test --output data/utility/write_lifecycle/locomo_mixed_test_v7_fieldwise_bge_small.pt \
+  --input data/utility/write_lifecycle/locomo_mixed_final_v8.jsonl \
+  --split test --output data/utility/write_lifecycle/locomo_mixed_test_v8_fieldwise_bge_small.pt \
   --cache data/utility/write_lifecycle/locomo_mixed_v7_fieldwise_bge_small.embeddings.pt \
   --batch-size 128
 ```
@@ -98,24 +99,27 @@ it must never be passed as `--development-data`.
 
 ```bash
 python -m utility.train_write_lifecycle \
-  --data data/utility/write_lifecycle/locomo_mixed_train_v7_fieldwise_bge_small.pt \
-  --development-data data/utility/write_lifecycle/locomo_mixed_validation_v7_fieldwise_bge_small.pt \
-  --output result/utility/write_lifecycle_mixed_v7_fieldwise_bge_small.pt \
+  --data data/utility/write_lifecycle/locomo_mixed_train_v8_fieldwise_bge_small.pt \
+  --development-data data/utility/write_lifecycle/locomo_mixed_validation_v8_fieldwise_bge_small.pt \
+  --output result/utility/write_lifecycle_mixed_v8_fieldwise_bge_small.pt \
   --epochs 16 --batch-size 64 --hidden-dim 384 --heads 6 \
-  --lr 2e-4 --sign-weight 1 --delta-weight 1 --factor-weight 0.5 \
-  --relation-weight 0.05 --pair-weight 1 --pair-direction-weight 0.25 \
+  --lr 1e-4 --sign-weight 1 --delta-weight 2 --factor-weight 1 \
+  --relation-weight 0.15 --pair-weight 1 --pair-direction-weight 0.5 \
+  --pair-flip-weight 1 --counterfactual-pointwise-weight 0.5 \
   --pair-margin 0.05 --sign-margin 0.10 --uncertainty-band 0.10 \
-  --regression-beta 0.05 --lr-schedule cosine --warmup-ratio 0.05 \
+  --regression-beta 0.30 --factor-regression-beta 0.15 \
+  --critical-max-weight 3 --lr-schedule cosine --warmup-ratio 0.10 \
   --min-lr-ratio 0.10 --device cuda
 ```
 
 The summary prints `development_gate_pass=true|false`. A false value means the
 run failed the WRITE gate even though a diagnostic `.best_development.pt` is
-saved. Only checkpoint-v4 files produced from the new indexed-v6 bundles are
-compatible with this field-aware model.
+saved. Training saves only `.best_development.pt`, `.best_delta.pt`, and
+`.last.pt`. Only checkpoint-v5 files are compatible with the v8 model; v7
+checkpoints must not be resumed or evaluated through the v8 exporter.
 
-The older sections below document historical v2--v5 experiments and should
-not be used to construct v7.
+The older sections below document historical v2--v7 experiments and should
+not be used to construct v8.
 
 ## 1. Prepare judge groups
 

@@ -19,10 +19,10 @@ from utility.write_lifecycle_training import IndexedLifecycleDataset, collate_li
 
 
 def validate_compatibility(bundle: dict, checkpoint: dict) -> None:
-    if checkpoint.get("schema_version") != "write-lifecycle-checkpoint-v4":
+    if checkpoint.get("schema_version") != "write-lifecycle-checkpoint-v5":
         raise ValueError(
             f"unsupported checkpoint schema {checkpoint.get('schema_version')!r}; "
-            "field-aware v7 evaluation requires checkpoint v4 retraining"
+            "v8 relation-aware evaluation requires checkpoint v5 retraining"
         )
     config = checkpoint.get("config") or {}
     if int(config.get("input_dim", -1)) != int(bundle["input_dim"]):

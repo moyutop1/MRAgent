@@ -104,8 +104,20 @@ class LifecycleUtilityModel(nn.Module):
             nn.GELU(),
             nn.Dropout(dropout),
         )
+        self.relation_shared_head = nn.Sequential(
+            nn.LayerNorm(hidden_dim),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.GELU(),
+            nn.Dropout(dropout),
+        )
+        self.utility_fusion = nn.Sequential(
+            nn.LayerNorm(hidden_dim * 2),
+            nn.Linear(hidden_dim * 2, hidden_dim),
+            nn.GELU(),
+            nn.Dropout(dropout),
+        )
         self.factor_head = nn.Linear(hidden_dim, factor_count)
-        self.utility_head = nn.Linear(hidden_dim, 1)
+        self.utility_head = nn.Linear(hidden_dim + factor_count, 1)
         self.relation_head = nn.Linear(hidden_dim, relation_state_count)
 
     def _project(self, value: torch.Tensor) -> torch.Tensor:
@@ -198,10 +210,8 @@ class LifecycleUtilityModel(nn.Module):
         state, state_mask = self._install_empty_token(
             state, state_mask, self.empty_state
         )
-        context = self.context_block(context, key_padding_mask=context_mask)
         query = self.query_to_support(query, support, support_mask)
         query = self.query_to_state(query, state, state_mask)
-        query = self.query_to_context(query, context, context_mask)
         has_neighbors = ~neighbor_mask.all(dim=1)
         if has_neighbors.any():
             selected_neighbor = neighbor[has_neighbors]
@@ -214,14 +224,33 @@ class LifecycleUtilityModel(nn.Module):
             )
             query = query.clone()
             query[has_neighbors] = selected_query
-        pooled = self._pool(query, query_mask)
+        relation_pooled = self._pool(query, query_mask)
         if self.structural_dim:
-            pooled = pooled + self.structural_projection(structural_features)
-        latent = self.shared_head(pooled)
+            relation_pooled = relation_pooled + self.structural_projection(
+                structural_features
+            )
+        # Relation state is determined by the candidate and visible Top-K.
+        # Keep SOURCE/context out of this auxiliary branch, then fuse the
+        # learned relational representation back into the final utility path.
+        relation_latent = self.relation_shared_head(relation_pooled)
+        relation_logits = self.relation_head(relation_latent)
+
+        context = self.context_block(context, key_padding_mask=context_mask)
+        query = self.query_to_context(query, context, context_mask)
+        semantic_pooled = self._pool(query, query_mask)
+        if self.structural_dim:
+            semantic_pooled = semantic_pooled + self.structural_projection(
+                structural_features
+            )
+        semantic_latent = self.shared_head(semantic_pooled)
+        latent = self.utility_fusion(torch.cat(
+            (semantic_latent, relation_latent), dim=1
+        ))
         factor_scores = torch.sigmoid(self.factor_head(latent))
-        utility_logit = self.utility_head(latent).squeeze(-1)
+        utility_logit = self.utility_head(
+            torch.cat((latent, factor_scores), dim=1)
+        ).squeeze(-1)
         delta_utility = torch.tanh(utility_logit)
-        relation_logits = self.relation_head(latent)
         return factor_scores, utility_logit, delta_utility, relation_logits
 
     def forward(

@@ -378,8 +378,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("operation-label", "operation-state-label"),
         default="operation-label",
         help=(
-            "Training weight cells. operation-state-label protects rare "
-            "counterfactual state/label combinations without deleting rows."
+            "Training weight cells. operation-label is the stable default; "
+            "operation-state-label is retained for legacy diagnostics and can "
+            "overweight very small cells."
         ),
     )
     finalize.set_defaults(handler=command_finalize)

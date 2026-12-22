@@ -226,6 +226,50 @@ def forward_batch(model, batch: dict) -> dict:
     )
 
 
+def compute_relation_class_weights(
+    records: Sequence[dict], relation_state_count: int, cap: float = 3.0
+) -> torch.Tensor:
+    """Return route-local inverse-sqrt weights with unit sample mean.
+
+    Cue and Content occupy disjoint relation vocabularies, so balancing them
+    together would let the larger operation distort the smaller one.
+    """
+    if relation_state_count < 1 or cap < 1:
+        raise ValueError("relation_state_count must be positive and cap >= 1")
+    weights = torch.ones(relation_state_count, dtype=torch.float32)
+    counts_by_route = {}
+    for record in records:
+        route = int(record["operation"])
+        target = int(record["relation_state_target"])
+        counts_by_route.setdefault(route, Counter())[target] += 1
+    for counts in counts_by_route.values():
+        total = sum(counts.values())
+        raw = {target: count ** -0.5 for target, count in counts.items()}
+        free = set(raw)
+        balanced = {}
+        while free:
+            remaining_total = total - sum(
+                counts[target] * value
+                for target, value in balanced.items()
+            )
+            raw_total = sum(counts[target] * raw[target] for target in free)
+            scale = remaining_total / raw_total
+            newly_capped = {
+                target for target in free if raw[target] * scale > cap
+            }
+            if not newly_capped:
+                balanced.update({
+                    target: raw[target] * scale for target in free
+                })
+                break
+            for target in newly_capped:
+                balanced[target] = cap
+            free -= newly_capped
+        for target, value in balanced.items():
+            weights[target] = value
+    return weights
+
+
 def lifecycle_loss(
     outputs: dict,
     batch: dict,
@@ -238,10 +282,29 @@ def lifecycle_loss(
     pair_margin: float = 0.05,
     sign_margin: float = 0.10,
     uncertainty_band: float = 0.10,
-    regression_beta: float = 0.05,
+    regression_beta: float = 0.30,
+    factor_regression_beta: float = 0.15,
+    critical_delta: float = 0.30,
+    critical_max_weight: float = 3.0,
+    counterfactual_pointwise_weight: float = 0.50,
+    pair_change_scale: float = 0.30,
+    pair_change_min_weight: float = 0.25,
+    pair_change_max_weight: float = 3.0,
+    pair_flip_weight: float = 1.0,
+    relation_class_weights: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, dict[str, float]]:
-    if regression_beta <= 0:
-        raise ValueError("regression_beta must be positive")
+    if regression_beta <= 0 or factor_regression_beta <= 0:
+        raise ValueError("regression betas must be positive")
+    if critical_delta <= 0 or critical_max_weight < 1:
+        raise ValueError("critical delta must be positive and max weight >= 1")
+    if not 0 < counterfactual_pointwise_weight <= 1:
+        raise ValueError("counterfactual pointwise weight must be in (0, 1]")
+    if (
+        pair_change_scale <= 0 or pair_change_min_weight <= 0
+        or pair_change_max_weight < pair_change_min_weight
+        or pair_flip_weight < 0
+    ):
+        raise ValueError("invalid pair-change weighting configuration")
     signed_label = batch["label"] * 2.0 - 1.0
     confidence = (batch["delta_target"].abs() / uncertainty_band).clamp(0.0, 1.0)
     margin_sign = F.relu(
@@ -259,24 +322,42 @@ def lifecycle_loss(
         outputs["delta_utility"], batch["delta_target"],
         reduction="none", beta=regression_beta,
     )
-    factors = F.smooth_l1_loss(
-        outputs["factor_scores"], batch["factor_targets"], reduction="none"
-    ).mean(dim=1)
+    factor_elements = F.smooth_l1_loss(
+        outputs["factor_scores"], batch["factor_targets"],
+        reduction="none", beta=factor_regression_beta,
+    )
+    factor_emphasis = factor_elements.new_tensor(
+        [1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 2.0]
+    )
+    if factor_elements.shape[1] != factor_emphasis.numel():
+        raise ValueError("lifecycle loss expects the settled seven factors")
+    factors = (factor_elements * factor_emphasis).sum(dim=1) / factor_emphasis.sum()
     relation = F.cross_entropy(
         outputs["relation_logits"], batch["relation_state_target"],
-        reduction="none",
+        reduction="none", weight=relation_class_weights,
     )
+    positive_strength = (
+        batch["delta_target"].clamp_min(0.0) / critical_delta
+    ).clamp(0.0, 1.0)
+    critical_weight = 1.0 + (critical_max_weight - 1.0) * positive_strength
     per_example = (
-        sign_weight * sign
-        + delta_weight * delta
+        critical_weight * (sign_weight * sign + delta_weight * delta)
         + factor_weight * factors
         + relation_weight * relation
     )
-    weights = batch["sample_weight"]
+    role_weight = per_example.new_tensor([
+        counterfactual_pointwise_weight if role == "counterfactual" else 1.0
+        for role in batch["pair_role"]
+    ])
+    weights = batch["sample_weight"] * role_weight
     pointwise = (per_example * weights).sum() / weights.sum().clamp_min(1e-8)
 
     pair_regression_losses = []
     pair_direction_losses = []
+    pair_direction_weights = []
+    pair_flip_losses = []
+    pair_flip_masks = []
+    pair_change_weights = []
     by_pair = {}
     for index, (pair_id, role) in enumerate(zip(batch["pair_id"], batch["pair_role"])):
         by_pair.setdefault(pair_id, {})[role] = index
@@ -291,27 +372,55 @@ def lifecycle_loss(
         target_change = (
             batch["delta_target"][counter] - batch["delta_target"][natural]
         )
+        change_weight = pair_change_min_weight + (
+            pair_change_max_weight - pair_change_min_weight
+        ) * (target_change.abs() / pair_change_scale).clamp(0.0, 1.0)
+        pair_change_weights.append(change_weight)
         pair_regression_losses.append(
             F.smooth_l1_loss(
                 predicted_change, target_change, beta=regression_beta
-            )
+            ) * change_weight
         )
         change_confidence = (target_change.abs() / uncertainty_band).clamp(0.0, 1.0)
+        pair_direction_weights.append(change_weight * change_confidence)
         pair_direction_losses.append(
             F.relu(
                 pair_margin - target_change.sign() * predicted_change
-            ) * change_confidence
+            ) * change_confidence * change_weight
         )
+        flip_mask = (
+            batch["label"][natural] != batch["label"][counter]
+        ).to(predicted_change.dtype)
+        pair_flip_masks.append(flip_mask)
+        pair_flip_losses.append(F.relu(
+            pair_margin - target_change.sign() * predicted_change
+        ) * change_weight * flip_mask)
     zero = outputs["delta_utility"].new_zeros(())
+    pair_weight_sum = (
+        torch.stack(pair_change_weights).sum().clamp_min(1e-8)
+        if pair_change_weights else zero
+    )
+    direction_weight_sum = (
+        torch.stack(pair_direction_weights).sum().clamp_min(1e-8)
+        if pair_direction_weights else zero
+    )
     pair_regression = (
-        torch.stack(pair_regression_losses).mean()
+        torch.stack(pair_regression_losses).sum() / pair_weight_sum
         if pair_regression_losses else zero
     )
     pair_direction = (
-        torch.stack(pair_direction_losses).mean()
+        torch.stack(pair_direction_losses).sum() / direction_weight_sum
         if pair_direction_losses else zero
     )
-    pair = pair_regression + pair_direction_weight * pair_direction
+    pair_flip = (
+        torch.stack(pair_flip_losses).sum()
+        / torch.stack(pair_flip_masks).sum().clamp_min(1.0)
+        if pair_flip_losses else zero
+    )
+    pair = (
+        pair_regression + pair_direction_weight * pair_direction
+        + pair_flip_weight * pair_flip
+    )
     loss = pointwise + pair_weight * pair
     return loss, {
         "sign": float(sign.mean().detach()),
@@ -321,6 +430,7 @@ def lifecycle_loss(
         "pair": float(pair.detach()),
         "pair_regression": float(pair_regression.detach()),
         "pair_direction": float(pair_direction.detach()),
+        "pair_flip": float(pair_flip.detach()),
         "pairs": len(pair_regression_losses),
     }
 

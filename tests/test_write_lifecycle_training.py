@@ -18,6 +18,7 @@ try:
         IndexedLifecycleDataset,
         PairBatchSampler,
         collate_lifecycle,
+        compute_relation_class_weights,
         forward_batch,
         lifecycle_loss,
         summarize_predictions,
@@ -151,12 +152,31 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         self.assertEqual(
             set(components), {
                 "sign", "delta", "factors", "relation", "pair", "pair_regression",
-                "pair_direction", "pairs",
+                "pair_direction", "pair_flip", "pairs",
             }
         )
         self.assertTrue(any(parameter.grad is not None for parameter in model.parameters()))
         self.assertFalse(any("operation_embedding" in name for name, _ in model.named_parameters()))
         self.assertIsNotNone(model.query_to_neighbor.attention.in_proj_weight.grad)
+
+    def test_relation_branch_is_invariant_to_source_context(self):
+        bundle = self.make_bundle()
+        dataset = IndexedLifecycleDataset(bundle)
+        batch = collate_lifecycle([dataset[0], dataset[1]])
+        model = LifecycleUtilityModel(
+            bundle["input_dim"], factor_count=7,
+            hidden_dim=24, num_heads=4, dropout=0.0,
+        ).eval()
+        first = forward_batch(model, batch)
+        changed = dict(batch)
+        changed["context"] = batch["context"] + 100.0
+        second = forward_batch(model, changed)
+        self.assertTrue(torch.allclose(
+            first["relation_logits"], second["relation_logits"], atol=1e-6
+        ))
+        self.assertFalse(torch.allclose(
+            first["delta_utility"], second["delta_utility"], atol=1e-6
+        ))
 
     def test_state_collation_preserves_memory_item_boundaries(self):
         row = finalized_row(
@@ -310,6 +330,84 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             pair_weight=1.0, pair_direction_weight=1.0, pair_margin=0.05,
         )
         self.assertGreater(components["pair_direction"], 0.0)
+        self.assertGreater(components["pair_flip"], 0.0)
+
+    def test_critical_positive_multiplier_strengthens_pointwise_loss(self):
+        outputs = {
+            "delta_utility": torch.tensor([-0.1], requires_grad=True),
+            "factor_scores": torch.full((1, 7), 0.5, requires_grad=True),
+            "relation_logits": torch.zeros((1, 9), requires_grad=True),
+        }
+        batch = {
+            "label": torch.tensor([1.0]),
+            "delta_target": torch.tensor([0.3]),
+            "factor_targets": torch.full((1, 7), 0.5),
+            "relation_state_target": torch.tensor([0]),
+            "sample_weight": torch.ones(1),
+            "pair_id": ["a"],
+            "pair_role": ["natural"],
+        }
+        baseline, _ = lifecycle_loss(
+            outputs, batch, 1.0, 1.0, 0.0,
+            relation_weight=0.0, pair_weight=0.0, critical_max_weight=1.0,
+        )
+        strengthened, _ = lifecycle_loss(
+            outputs, batch, 1.0, 1.0, 0.0,
+            relation_weight=0.0, pair_weight=0.0, critical_max_weight=3.0,
+        )
+        self.assertGreater(
+            float(strengthened.detach()), float(baseline.detach()) * 2.9
+        )
+
+    def test_counterfactual_pointwise_loss_is_downweighted_but_pair_is_not(self):
+        outputs = {
+            "delta_utility": torch.tensor([-0.2, 0.4], requires_grad=True),
+            "factor_scores": torch.full((2, 7), 0.5, requires_grad=True),
+            "relation_logits": torch.zeros((2, 9), requires_grad=True),
+        }
+        batch = {
+            "label": torch.tensor([1.0, 1.0]),
+            "delta_target": torch.tensor([0.4, 0.4]),
+            "factor_targets": torch.full((2, 7), 0.5),
+            "relation_state_target": torch.tensor([0, 0]),
+            "sample_weight": torch.ones(2),
+            "pair_id": ["a", "a"],
+            "pair_role": ["natural", "counterfactual"],
+        }
+        equal, equal_parts = lifecycle_loss(
+            outputs, batch, 1.0, 1.0, 0.0,
+            relation_weight=0.0, pair_weight=1.0,
+            counterfactual_pointwise_weight=1.0,
+        )
+        downweighted, downweighted_parts = lifecycle_loss(
+            outputs, batch, 1.0, 1.0, 0.0,
+            relation_weight=0.0, pair_weight=1.0,
+            counterfactual_pointwise_weight=0.5,
+        )
+        self.assertGreater(
+            float(downweighted.detach()), float(equal.detach())
+        )
+        self.assertAlmostEqual(
+            equal_parts["pair"], downweighted_parts["pair"], places=7
+        )
+
+    def test_relation_class_weights_balance_within_each_route(self):
+        records = [
+            *[{"operation": 0, "relation_state_target": 0}] * 9,
+            {"operation": 0, "relation_state_target": 1},
+            *[{"operation": 1, "relation_state_target": 4}] * 4,
+            {"operation": 1, "relation_state_target": 5},
+        ]
+        weights = compute_relation_class_weights(records, 9)
+        self.assertGreater(float(weights[1]), float(weights[0]))
+        self.assertGreater(float(weights[5]), float(weights[4]))
+        self.assertLessEqual(float(weights.max()), 3.0)
+        for route_records in (records[:10], records[10:]):
+            sample_mean = sum(
+                float(weights[row["relation_state_target"]])
+                for row in route_records
+            ) / len(route_records)
+            self.assertAlmostEqual(sample_mean, 1.0, places=6)
 
     def test_summary_reports_regret_critical_recall_and_sample_metrics(self):
         base = {
@@ -353,13 +451,16 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "leakage"):
             validate_evaluation_scope(bundle, {"conv-42"}, {"conv-42"})
 
-    def test_development_selection_prioritizes_aggregate_ba_then_weakest_state(self):
-        def metrics(overall_ba, saturation_ba):
+    def test_development_selection_balances_ba_critical_recall_and_pairs(self):
+        def metrics(overall_ba, critical, pair_flip):
             return {
                 "balanced_accuracy": overall_ba,
-                "delta_mae": 0.10,
+                "delta_mae": 0.115,
                 "critical_positive_recall": {
-                    "delta_gte_0.30": {"recall": 0.96},
+                    "delta_gte_0.30": {"recall": critical},
+                },
+                "pair_response": {
+                    "predicted_sign_flip_rate_on_target_flips": pair_flip,
                 },
                 "by_state_variant": {
                     "natural": {
@@ -367,7 +468,7 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
                         "tp": 2, "fn": 1, "tn": 3, "fp": 1,
                     },
                     "cue_tag_saturation": {
-                        "balanced_accuracy": saturation_ba,
+                        "balanced_accuracy": 0.65,
                         "tp": 1, "fn": 1, "tn": 5, "fp": 0,
                     },
                     # Single-class states do not define a meaningful BA floor.
@@ -379,12 +480,8 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             }
 
         self.assertGreater(
-            development_selection_key(metrics(0.88, 0.75)),
-            development_selection_key(metrics(0.88, 0.55)),
-        )
-        self.assertGreater(
-            development_selection_key(metrics(0.84, 0.55)),
-            development_selection_key(metrics(0.83, 0.75)),
+            development_selection_key(metrics(0.5859, 0.44, 0.25)),
+            development_selection_key(metrics(0.5862, 0.378, 0.133)),
         )
 
     def test_development_bundle_accepts_pure_validation_without_leakage(self):

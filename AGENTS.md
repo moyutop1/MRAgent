@@ -17,6 +17,8 @@
   bundles, checkpoints, or results merely to transfer machines.
 - AutoDL is the main training host. Test experiment code locally, then commit
   and push it so AutoDL can synchronize through Git.
+- The approved v9 release is the unlabelled prepared JSONL.gz only. Verify
+  its checksum before judging. Keep generated labels and PT files local.
 - Preserve unrelated user changes in a dirty worktree.
 
 ## Current WRITE invariants
@@ -25,6 +27,9 @@
   pre-commit retrieved Top-K state.
 - Runtime inputs are SOURCE/time, candidate, and retrieved Cue--Tag--Content
   records only.
+- Score after extraction and before commit. Deduplicate the source speaker
+  into proposed Cues before retrieval. For reviewed merged answers preserve
+  the question anchor but use the answer as SOURCE and speaker.
 - Encode visible Cue, Tag, and Content as separate fields while preserving
   memory-item binding. Semantic Cue-neighbor attention must remain active even
   when numeric structural features are absent.
@@ -39,25 +44,36 @@
 - Split train/validation/test by whole conversation. Each train and test split
   must contain at least two conversations with no overlap. Validation selects
   checkpoints; untouched test never does.
-- V8 field-aware train/validation/test bundles and final online inference must
+- Field-aware train/validation/test bundles and final online inference must
   use the same AutoDL-local `BAAI/bge-small-en-v1.5` snapshot. Resolve it beneath
   `/root/autodl-tmp/huggingface-cache/hub/models--BAAI--bge-small-en-v1.5`;
   do not reuse OpenRouter/OpenAI caches or mix embedding models across stages.
 
 ## Required progression
 
-1. Re-finalize the unchanged v6 judgments with operation-label balancing and
-   re-encode them as v8 field-aware BGE-small bundles,
-   then run WRITE training, validation selection, and held-out evaluation.
+1. Run v9 via `utility.run_write_v9` using paired judgments, operation-label
+   balancing, field comparison B and the local BGE snapshot. Verify payload,
+   policy, provider and model before reusing any judgments. Restrict targeted
+   omissions and pair resampling to train. Aim for about 20 KEEP→DROP per
+   DROP→KEEP operation pair without suppressing genuine reverse flips.
+   Report raw and sampled counts. Never force labels or reverse pair roles.
 2. Advance only if WRITE satisfies the engineering gates without an operation
    or state collapse.
-3. Construct RETRIEVE supervision with the same delta rule and seven factors,
+3. Use Cue--Tag--Content to locate candidate evidence. Evaluate each retrieved
+   node's marginal utility given the question and already selected evidence.
+   Construct RETRIEVE supervision with the same delta rule and seven factors,
    then jointly train the shared evaluator.
 4. Test joint generalization across unseen conversations in LoCoMo and
    MemoryAgentBench.
 5. Only then run end-to-end baseline, WRITE-only, RETRIEVE-only, joint and
    ablation experiments under identical answer model, prompt, Judge, data and
    retrieval budget.
+
+Report WRITE missed-value vs extra-write regret at 3:1 plus 1:1, 2:1 and
+5:1 sensitivity. These are evaluation costs only. Check both flip directions
+and false flips on unchanged targets. Static WRITE baselines cannot measure
+graph navigation or QA. Separately measure retrieval evidence recall@K,
+latency, selected-context precision, token budget and downstream QA.
 
 Working WRITE gates: balanced accuracy >= `0.85`, delta MAE <= `0.12`, recall
 >= `0.95` for targets with `delta_utility >= 0.30`, and no severe

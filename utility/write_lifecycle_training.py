@@ -115,7 +115,8 @@ class IndexedLifecycleDataset(Dataset):
 class PairBatchSampler(Sampler[list[int]]):
     """Keep natural/counterfactual records for one candidate in one batch."""
 
-    def __init__(self, records: Sequence[dict], batch_size: int, seed: int = 7):
+    def __init__(self, records: Sequence[dict], batch_size: int, seed: int = 7,
+                 flip_ratio: int | None = None):
         if batch_size < 2:
             raise ValueError("pair-aware batch size must be at least 2")
         grouped = {}
@@ -128,11 +129,51 @@ class PairBatchSampler(Sampler[list[int]]):
         self.seed = seed
         self.epoch = 0
         self.record_count = len(records)
+        self.sampling = None
+        if flip_ratio is not None:
+            if flip_ratio < 1 or any(r.get("split") != "train" for r in records):
+                raise ValueError("flip resampling requires a positive ratio and train only")
+            self.reverse = []
+            self.other = []
+            down = 0
+            for unit in self.units:
+                roles = {records[i]["pair_role"]: records[i]["label"] for i in unit}
+                if set(roles) != {"natural", "counterfactual"}:
+                    raise ValueError("flip resampling requires complete pairs")
+                change = roles["counterfactual"] - roles["natural"]
+                down += int(change < 0)
+                (self.reverse if change > 0 else self.other).append(unit)
+            up = len(self.reverse)
+            if not up or not down:
+                raise ValueError("both flip directions must exist in training labels")
+            # Never discard a judged example or amplify the majority direction.
+            self.up_draws = max(up, round(down / flip_ratio))
+            self.record_count += 2 * (self.up_draws - up)
+            self.sampling = dict(target_max_ratio=flip_ratio, keep_to_drop=down,
+                                 drop_to_keep=up, sampled_drop_to_keep=self.up_draws,
+                                 sampled_ratio=down / self.up_draws)
 
     def __iter__(self):
-        units = [list(unit) for unit in self.units]
         rng = random.Random(self.seed + self.epoch)
         self.epoch += 1
+        if self.sampling:
+            # Deal copies to distinct batches. A duplicated pair_id within
+            # one batch would silently overwrite its first two endpoints.
+            batches = [[] for _ in range(len(self))]
+            cursor = 0
+            reverse = rng.sample(self.reverse, len(self.reverse))
+            for i, unit in enumerate(reverse):
+                copies = self.up_draws // len(reverse) + (i < self.up_draws % len(reverse))
+                for _ in range(copies):
+                    batches[cursor % len(batches)].extend(unit)
+                    cursor += 1
+            for unit in rng.sample(self.other, len(self.other)):
+                batches[cursor % len(batches)].extend(unit)
+                cursor += 1
+            rng.shuffle(batches)
+            yield from batches
+            return
+        units = [list(unit) for unit in self.units]
         rng.shuffle(units)
         batch = []
         for unit in units:
@@ -144,6 +185,9 @@ class PairBatchSampler(Sampler[list[int]]):
             yield batch
 
     def __len__(self) -> int:
+        if self.sampling:
+            return max(math.ceil(self.record_count / (2 * (self.batch_size // 2))),
+                       math.ceil(self.up_draws / len(self.reverse)))
         return math.ceil(self.record_count / self.batch_size)
 
 
@@ -315,7 +359,10 @@ def lifecycle_loss(
     pair_change_max_weight: float = 3.0,
     pair_flip_weight: float = 1.0,
     relation_class_weights: torch.Tensor | None = None,
+    flip_loss: str = "difference",
 ) -> tuple[torch.Tensor, dict[str, float]]:
+    if flip_loss not in {"difference", "endpoint"}:
+        raise ValueError("unknown flip loss")
     if regression_beta <= 0 or factor_regression_beta <= 0:
         raise ValueError("regression betas must be positive")
     if critical_delta <= 0 or critical_max_weight < 1:
@@ -381,6 +428,10 @@ def lifecycle_loss(
     pair_flip_losses = []
     pair_flip_masks = []
     pair_change_weights = []
+    endpoint = F.relu(
+        batch["delta_target"].abs().clamp_max(pair_margin)
+        - signed_label * outputs["delta_utility"]
+    ) if flip_loss == "endpoint" else None
     by_pair = {}
     for index, (pair_id, role) in enumerate(zip(batch["pair_id"], batch["pair_role"])):
         by_pair.setdefault(pair_id, {})[role] = index
@@ -415,9 +466,9 @@ def lifecycle_loss(
             batch["label"][natural] != batch["label"][counter]
         ).to(predicted_change.dtype)
         pair_flip_masks.append(flip_mask)
-        pair_flip_losses.append(F.relu(
-            pair_margin - target_change.sign() * predicted_change
-        ) * change_weight * flip_mask)
+        penalty = (endpoint[natural] + endpoint[counter] if endpoint is not None
+                   else F.relu(pair_margin - target_change.sign() * predicted_change))
+        pair_flip_losses.append(penalty * change_weight * flip_mask)
     zero = outputs["delta_utility"].new_zeros(())
     pair_weight_sum = (
         torch.stack(pair_change_weights).sum().clamp_min(1e-8)
@@ -478,6 +529,53 @@ def classification_metrics(labels: list[int], predictions: list[int]) -> dict:
     }
 
 
+def write_costs(rows: list[dict]) -> dict:
+    """Static WRITE diagnostics only. Baselines do not replay later graph states."""
+    n = len(rows)
+    missed = sum(abs(r["delta_target"]) for r in rows
+                 if r["label"] and not r["prediction"]) / n
+    extra = sum(abs(r["delta_target"]) for r in rows
+                if not r["label"] and r["prediction"]) / n
+    keep_all = sum(abs(r["delta_target"]) for r in rows if not r["label"]) / n
+    mixed = sum(
+        abs(r["delta_target"]) * (3 if r["label"] else 1)
+        for r in rows
+        if (1 if OPERATION_NAMES[r["operation"]] == "WRITE_CONTENT"
+            else r["prediction"]) != r["label"]
+    ) / n
+    return {
+        "count": n,
+        "false_drop_regret": missed, "false_keep_regret": extra,
+        **{f"asymmetric_regret_{a}_1": a * missed + extra for a in (1, 2, 3, 5)},
+        "always_keep_regret": keep_all,
+        "model_cue_keep_all_content_regret_3_1": mixed,
+        "regret_improvement_over_always_keep_3_1": (
+            1 - (3 * missed + extra) / keep_all if keep_all else None
+        ),
+        "keep_rate": sum(r["prediction"] for r in rows) / n,
+    }
+
+
+def natural_metrics(rows):
+    natural = [r for r in rows if r.get("pair_role") == "natural"]
+    if not natural:
+        return {}
+    metrics = write_costs(natural)
+    metrics["by_operation"] = {}
+    for op in sorted({r["operation"] for r in natural}):
+        group = [r for r in natural if r["operation"] == op]
+        critical = [r for r in group if r["delta_target"] >= .30]
+        metrics["by_operation"][OPERATION_NAMES[op]] = {
+            **write_costs(group),
+            **classification_metrics([r["label"] for r in group],
+                                     [r["prediction"] for r in group]),
+            "critical_count": len(critical),
+            "critical_recall": (sum(r["prediction"] for r in critical) / len(critical)
+                                if critical else None),
+        }
+    return metrics
+
+
 def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict:
     metrics = classification_metrics(
         [row["label"] for row in rows], [row["prediction"] for row in rows]
@@ -495,6 +593,8 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
         if row["prediction"] != row["label"]
     )
     metrics["decision_regret"] = total_decision_regret / len(rows)
+    metrics.update(write_costs(rows))
+    metrics["natural"] = natural_metrics(rows)
     metrics["normalized_decision_regret"] = (
         total_decision_regret / total_target_magnitude
         if total_target_magnitude else 0.0
@@ -540,7 +640,7 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
             [row["label"] for row in selected],
             [row["prediction"] for row in selected],
         )
-        operation_metrics["count"] = len(selected)
+        operation_metrics.update(write_costs(selected))
         operation_metrics["delta_mae"] = sum(
             abs(row["delta_prediction"] - row["delta_target"]) for row in selected
         ) / len(selected)
@@ -570,7 +670,8 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
             [row["label"] for row in selected],
             [row["prediction"] for row in selected],
         )
-        sample_metrics["count"] = len(selected)
+        sample_metrics.update(write_costs(selected))
+        sample_metrics["natural"] = natural_metrics(selected)
         sample_metrics["delta_mae"] = sum(
             abs(row["delta_prediction"] - row["delta_target"])
             for row in selected
@@ -611,7 +712,26 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
             pair for pair in complete_pairs
             if pair["natural"]["label"] != pair["counterfactual"]["label"]
         ]
+        directions = {}
+        for label, name in ((1, "keep_to_drop"), (0, "drop_to_keep")):
+            selected = [p for p in flip_pairs if p["natural"]["label"] == label]
+            correct = sum(all(r["prediction"] == r["label"] for r in p.values())
+                          for p in selected)
+            directions[name] = {"count": len(selected), "correct": correct,
+                                "accuracy": correct / len(selected) if selected else None}
+        unchanged = [p for p, change in zip(complete_pairs, target_changes)
+                     if abs(change) <= 1e-8]
         metrics["pair_response"] = {
+            **directions,
+            "macro_flip_accuracy": (
+                sum(d["accuracy"] for d in directions.values()) / 2
+                if all(d["count"] for d in directions.values()) else None
+            ),
+            "unchanged_count": len(unchanged),
+            "unchanged_false_flip_rate": (
+                sum(p["natural"]["prediction"] != p["counterfactual"]["prediction"]
+                    for p in unchanged) / len(unchanged) if unchanged else None
+            ),
             "count": len(complete_pairs),
             "delta_change_mae": sum(
                 abs(predicted - target)

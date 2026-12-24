@@ -93,6 +93,10 @@ def load_split_manifest(path: str | Path) -> dict[str, list[str]]:
 
 
 def command_prepare(args: argparse.Namespace) -> int:
+    if args.enrich_omissions and (
+        not args.split_manifest or args.natural_only or not args.output
+    ):
+        raise ValueError("enriched pairs require --split-manifest and explicit --output")
     reviews = None
     if args.reviewed_answers:
         reviews = json.loads(Path(args.reviewed_answers).read_text(encoding="utf-8"))
@@ -120,6 +124,7 @@ def command_prepare(args: argparse.Namespace) -> int:
         events_by_sample,
         state_limit=args.state_limit,
         include_counterfactuals=not args.natural_only,
+        enrich_train_samples=manifest["train"] if args.enrich_omissions else (),
     )
     write_jsonl(output, groups)
     variants = Counter(group["state_variant"] for group in groups)
@@ -335,6 +340,8 @@ def build_parser() -> argparse.ArgumentParser:
              "Top-K retrieval. Use a new output and rejudge changed pairs.",
     )
     prepare.add_argument("--natural-only", action="store_true")
+    prepare.add_argument("--enrich-omissions", action="store_true",
+                         help="Target plausible coverage in training conversations only")
     prepare.set_defaults(handler=command_prepare)
 
     judge = subparsers.add_parser("judge", help="label groups with an LLM judge")

@@ -11,6 +11,57 @@ Both operations receive the same seven factor scores and a signed marginal
 utility. The operation name is structured routing metadata; it is not text and
 does not require an operation embedding.
 
+## Current AutoDL run (v9)
+
+From the synced repository root in the existing B/C environment, configure
+`DEEPSEEK_API_KEY` via environment or local .env. The all stage makes paid
+paired Judge calls. Inspect commands without performing them using dry-run.
+
+```bash
+python -m utility.run_write_v9 --stage all --dry-run
+python -u -m utility.run_write_v9 --stage all --workers 2 --seeds 7
+```
+
+The runner checks the tracked release, resolves BGE-small from the AutoDL
+cache, resumes complete Judge pairs, finalizes all labels, encodes three
+disjoint splits and trains B for 16 epochs. Only validation is scored.
+When present, the old `locomo_mixed_judged_v6_deepseek.jsonl` can seed exact
+matches on the first run. Incomplete judging stops the pipeline. Repeat
+`--stage judge` to retry failed pairs, then run `--stage encode` and
+`--stage train`. Repeating train with the same variant and seed restarts
+training and replaces its outputs. Results are in
+`result/utility/write_v9/B_<variant>_seed<seed>/`.
+
+Optional controls on the SAME newly encoded labels and additional seeds:
+
+```bash
+python -u -m utility.run_write_v9 --stage train --variants control endpoint --seeds 7
+python -u -m utility.run_write_v9 --stage train --variants full --seeds 17 27
+```
+
+The control keeps the v8 signed difference loss. Endpoint replaces the flip
+term with the sum of two signed hinges, each with margin min(0.05, |target|).
+The full run also resamples intact reverse-flip pairs to approach 20:1 if
+needed. Raw training metrics and all validation/test rows stay unresampled.
+The costs in `metrics.natural` compare the learned writer with keeping all
+and filtering Cues only on fixed states. They do not measure future retrieval.
+
+Rebuild only in a checkout with the original baseline extractions:
+
+```bash
+python -m utility.build_write_lifecycle_data prepare \
+  --split-manifest utility/locomo_write_lifecycle_split_v6.json \
+  --include-speaker --reviewed-answers utility/locomo_reviewed_answers.json \
+  --enrich-omissions --output data/utility/write_lifecycle/locomo_mixed_groups_v9.jsonl.gz
+```
+
+For training only, inspect existing omission slots plus a deterministic 25%
+of other slots. If a prior visible item has token Jaccard >= 0.35 or shares
+the Tag and a non-speaker Cue, remove all such matches and refill in rank
+order from other prior events, restoring chronology. Otherwise keep the old
+edit. This heuristic proposes changes. Only the paired Judge determines
+whether either operation flips.
+
 ## Speaker Cue audit after v8
 
 For the reviewed variant retain each question's proposal `origin` and event ID.

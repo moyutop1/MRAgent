@@ -177,6 +177,9 @@ def main() -> int:
     parser.add_argument("--pair-weight", type=float, default=1.0)
     parser.add_argument("--pair-direction-weight", type=float, default=0.5)
     parser.add_argument("--pair-flip-weight", type=float, default=1.0)
+    parser.add_argument("--flip-loss", choices=("difference", "endpoint"), default="difference")
+    parser.add_argument("--flip-ratio", type=int,
+                        help="Target maximum KEEP->DROP / DROP->KEEP train pair ratio")
     parser.add_argument("--pair-margin", type=float, default=0.05)
     parser.add_argument("--sign-margin", type=float, default=0.10)
     parser.add_argument("--uncertainty-band", type=float, default=0.10)
@@ -232,8 +235,10 @@ def main() -> int:
     if any(record.get("split") != "train" for record in bundle["records"]):
         raise ValueError("this all-train command requires every record split=train")
     pair_sampler = PairBatchSampler(
-        bundle["records"], args.batch_size, seed=args.seed
+        bundle["records"], args.batch_size, seed=args.seed, flip_ratio=args.flip_ratio
     )
+    if pair_sampler.sampling:
+        print("train_flip_sampling", pair_sampler.sampling, flush=True)
     train_loader = DataLoader(
         dataset,
         batch_sampler=pair_sampler,
@@ -345,6 +350,7 @@ def main() -> int:
                     args.counterfactual_pointwise_weight
                 ),
                 pair_flip_weight=args.pair_flip_weight,
+                flip_loss=args.flip_loss,
                 relation_class_weights=relation_class_weights,
             )
             loss.backward()
@@ -368,6 +374,8 @@ def main() -> int:
             if development_metrics is not None else None
         )
         summary = {
+            "flip_sampling": pair_sampler.sampling,
+            "flip_loss": args.flip_loss,
             "epoch": epoch,
             "loss": {key: value / examples for key, value in totals.items()},
             "train_metrics": train_metrics,
@@ -403,6 +411,7 @@ def main() -> int:
                 f"selection_composite={development_key[1]:.4f}"
             )
         checkpoint = {
+            "flip_sampling": pair_sampler.sampling,
             "schema_version": "write-lifecycle-checkpoint-v5",
             "config": model.checkpoint_config(),
             "model_state": model.state_dict(),
@@ -432,6 +441,7 @@ def main() -> int:
                 "pair": args.pair_weight,
                 "pair_direction": args.pair_direction_weight,
                 "pair_flip": args.pair_flip_weight,
+                "flip_loss": args.flip_loss,
                 "pair_margin": args.pair_margin,
                 "sign_margin": args.sign_margin,
                 "uncertainty_band": args.uncertainty_band,
@@ -498,6 +508,8 @@ def main() -> int:
     selected_path = development_path if best_development is not None else last_path
     metrics_path = output.with_suffix(output.suffix + ".metrics.json")
     metrics_path.write_text(json.dumps({
+        "flip_sampling": pair_sampler.sampling,
+        "flip_loss": args.flip_loss,
         "checkpoint": str(selected_path),
         "selected_epoch": selected_checkpoint["epoch"],
         "train_loss": selected_checkpoint["train_loss"],

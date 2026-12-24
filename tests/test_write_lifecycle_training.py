@@ -352,6 +352,54 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         _, components = lifecycle_loss(outputs, batch, 1.0, 0.0, 0.0)
         self.assertAlmostEqual(components["sign"], 0.1, places=6)
 
+    def test_flip_sampler_preserves_pairs_and_original_distribution_for_evaluation(self):
+        records = [
+            dict(case_id=f"{i}:{role}", pair_id=str(i), pair_role=role,
+                 split="train", label=label)
+            for i, labels in enumerate([(1, 0)] * 60 + [(0, 1), (0, 0)])
+            for role, label in zip(("natural", "counterfactual"), labels)
+        ]
+        sampler = PairBatchSampler(records, 15, flip_ratio=20)
+        self.assertEqual(sampler.sampling["sampled_ratio"], 20)
+        batches = list(sampler)
+        self.assertEqual(len(batches), len(sampler))
+        self.assertEqual(batches, list(PairBatchSampler(records, 15, flip_ratio=20)))
+        for batch in batches:
+            self.assertLessEqual(len(batch), 15)
+            self.assertEqual(len(set(batch)), len(batch))
+            for i in batch:
+                self.assertIn(i ^ 1, batch)
+        draws = [i for batch in batches for i in batch]
+        self.assertEqual(draws.count(120), 3)
+        self.assertEqual(len(draws), len(records) + 4)
+        self.assertEqual(set(draws), set(range(len(records))))
+        self.assertEqual(PairBatchSampler(records, 32, flip_ratio=100).record_count, len(records))
+        records[0]["split"] = "validation"
+        with self.assertRaises(ValueError):
+            PairBatchSampler(records, 16, flip_ratio=20)
+
+    def test_endpoint_penalizes_same_side_even_when_difference_is_large(self):
+        for target, prediction in [
+            ([-0.1, 0.35], [0.03, 0.14]), ([0.35, -0.1], [0.14, 0.03]),
+            ([0.0, 0.35], [0.03, 0.14]),
+        ]:
+            delta = torch.tensor(target)
+            batch = dict(label=(delta > 0).float(), delta_target=delta,
+                         factor_targets=torch.full((2, 7), 0.5),
+                         relation_state_target=torch.tensor([0, 0]), sample_weight=torch.ones(2),
+                         pair_id=["a", "a"], pair_role=["natural", "counterfactual"])
+            outputs = dict(delta_utility=torch.tensor(prediction, requires_grad=True),
+                           factor_scores=batch["factor_targets"], relation_logits=torch.zeros(2, 9))
+            _, old = lifecycle_loss(outputs, batch, 0, 0, 0)
+            loss, new = lifecycle_loss(outputs, batch, 0, 0, 0, flip_loss="endpoint")
+            self.assertEqual(old["pair_flip"], 0)
+            self.assertGreater(new["pair_flip"], 0)
+            loss.backward()
+            self.assertTrue(torch.isfinite(outputs["delta_utility"].grad).all())
+            outputs["delta_utility"] = delta
+            _, exact = lifecycle_loss(outputs, batch, 0, 0, 0, flip_loss="endpoint")
+            self.assertEqual(exact["pair_flip"], 0)
+
     def test_pair_direction_penalizes_counterfactual_change_in_wrong_direction(self):
         outputs = {
             "delta_utility": torch.tensor([0.2, -0.2], requires_grad=True),
@@ -481,6 +529,25 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             0.0,
         )
         self.assertIn("conv-held-out", metrics["by_sample"])
+        self.assertAlmostEqual(metrics["asymmetric_regret_3_1"], .9)
+        self.assertAlmostEqual(metrics["natural"]["asymmetric_regret_5_1"], 3.)
+        self.assertIsNone(metrics["pair_response"]["macro_flip_accuracy"])
+        self.assertIsNone(metrics["natural"]["regret_improvement_over_always_keep_3_1"])
+        rows.extend([
+            {**rows[1], "pair_id": "q", "pair_role": "natural", "operation": 1},
+            {**rows[0], "pair_id": "q", "pair_role": "counterfactual", "operation": 1,
+             "prediction": 1, "delta_prediction": .5},
+            {**rows[1], "pair_id": "r", "pair_role": "natural", "prediction": 1,
+             "delta_prediction": .1},
+            {**rows[1], "pair_id": "r"},
+        ])
+        metrics = summarize_predictions(rows, FACTOR_NAMES)
+        self.assertEqual(metrics["pair_response"]["macro_flip_accuracy"], .5)
+        self.assertEqual(metrics["pair_response"]["unchanged_false_flip_rate"], 1)
+        self.assertAlmostEqual(metrics["natural"]["asymmetric_regret_3_1"], 2 / 3)
+        self.assertAlmostEqual(metrics["natural"]["always_keep_regret"], .4 / 3)
+        self.assertAlmostEqual(metrics["natural"]["model_cue_keep_all_content_regret_3_1"],
+                               2.2 / 3)
 
     def test_cross_conversation_scope_rejects_leakage(self):
         bundle = {

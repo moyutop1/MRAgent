@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import gzip
+import io
 import json
 import math
 import re
@@ -62,14 +63,13 @@ def read_jsonl(path: Path | str) -> list[dict]:
 def write_jsonl(path: Path | str, rows: Iterable[Mapping]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    target = (
-        gzip.open(path, "wt", encoding="utf-8")
-        if path.suffix == ".gz"
-        else path.open("w", encoding="utf-8")
-    )
-    with target:
-        for row in rows:
-            target.write(json.dumps(row, ensure_ascii=False) + "\n")
+    with path.open("wb") as raw:
+        # Keep prepared releases reproducible across paths, times and platforms.
+        stream = (gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0)
+                  if path.suffix == ".gz" else raw)
+        with io.TextIOWrapper(stream, encoding="utf-8", newline="\n") as target:
+            for row in rows:
+                target.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def normalized_text(value: object) -> str:
@@ -699,10 +699,46 @@ def make_group(
     }
 
 
+def targeted_omission(event, natural_state, prior, limit):
+    """Remove plausible coverage, then refill from earlier, nonmatching events."""
+    cues = {normalized_text(c) for c in item_cues(event)}
+    cues.discard(normalized_text(event["source"].get("speaker")))
+    words = tokens(event["content"])
+    tag = normalized_text(event["tag"])
+
+    def matches(item):
+        overlap = _jaccard(words, item.get("_content_tokens") or tokens(item["content"]))
+        return overlap >= 0.35 or (
+            tag == normalized_text(item["tag"])
+            and any(normalized_text(c) in cues for c in item_cues(item))
+        )
+
+    removed = [item["memory_id"] for item in natural_state if matches(item)]
+    if not removed:
+        return None
+    visible = {item["memory_id"] for item in natural_state}
+    kept = visible.difference(removed)
+    # Preserve unaffected items and use original recency distances for refill.
+    available = [
+        (relevance_score(event, item, len(prior) - i), i, item["memory_id"])
+        for i, item in enumerate(prior)
+        if item["memory_id"] not in visible and not matches(item)
+    ]
+    refill = [mid for _, _, mid in sorted(available, reverse=True)[:limit - len(kept)]]
+    kept.update(refill)
+    state = [public_memory_item(item) for item in prior if item["memory_id"] in kept]
+    return state, {
+        "requested_variant": "covering_omission", "effective_variant": "covering_omission",
+        "removed_memory_ids": removed, "refill_memory_ids": refill,
+        "targeted_omission": True,
+    }
+
+
 def build_judge_groups(
     events_by_sample: Mapping[str, Sequence[Mapping]],
     state_limit: int = 20,
     include_counterfactuals: bool = True,
+    enrich_train_samples: Sequence[str] = (),
 ) -> list[dict]:
     groups = []
     for sample_id, events in events_by_sample.items():
@@ -717,7 +753,15 @@ def build_judge_groups(
             ))
             if include_counterfactuals:
                 requested = choose_counterfactual_type(event["memory_id"])
-                state, metadata = perturb_state(
+                edit = None
+                if sample_id in enrich_train_samples and (
+                    requested == "covering_omission"
+                    or stable_fraction("omission:" + event["memory_id"]) < 0.25
+                ):
+                    edit = targeted_omission(event, natural_state, prior, state_limit)
+                    if edit:
+                        requested = "covering_omission"
+                state, metadata = edit or perturb_state(
                     requested, event, natural_state, prior, state_limit
                 )
                 effective = str(metadata["effective_variant"])

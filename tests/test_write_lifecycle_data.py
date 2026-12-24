@@ -14,6 +14,7 @@ from utility.write_lifecycle_data import (
     inverse_frequency_weights,
     load_sample_events,
     public_judge_payload,
+    targeted_omission,
     validate_judgment,
 )
 from utility.migrate_write_lifecycle_atomic_relations import migrate_row
@@ -35,6 +36,22 @@ def score(delta):
 
 
 class WriteLifecycleDataTests(unittest.TestCase):
+    def test_targeted_omission_removes_all_matches_and_ignores_speaker_only_overlap(self):
+        event = dict(memory_id="x", content="My green bicycle", tag="Hobby",
+                     source={"speaker": "A"}, cue_candidates=["A", "bicycle"], origin="D1:6")
+        prior = [
+            {**event, "memory_id": str(i), "content": text, "cue_candidates": cues}
+            for i, (text, cues) in enumerate([
+                ("I love swimming", ["A"]), ("I enjoy sports", ["A", "bicycle"]),
+                ("My green bicycle", ["bike"]), ("I play soccer", ["A"]),
+                ("My green bicycle", ["A"]),
+            ])
+        ]
+        state, metadata = targeted_omission(event, prior[1:4], prior, 3)
+        self.assertEqual(metadata["removed_memory_ids"], ["1", "2"])
+        self.assertEqual([r["memory_id"] for r in state], ["0", "3"])
+        self.assertIsNone(targeted_omission(event, state, prior, 3))
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)

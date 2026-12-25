@@ -139,7 +139,8 @@ def main() -> int:
         f"records={len(rows)} accuracy={metrics['accuracy']:.4f} "
         f"balanced_accuracy={metrics['balanced_accuracy']:.4f} "
         f"delta_mae={metrics['delta_mae']:.4f} "
-        f"factor_mae={metrics['factor_mae']:.4f}"
+        f"factor_mae={metrics['factor_mae']:.4f} "
+        f"review_status={metrics['write_assessment']['review_status']}"
     )
     print(f"predictions: {output}")
     print(f"metrics: {metrics_output}")

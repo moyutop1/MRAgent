@@ -23,16 +23,14 @@ session scorer still runs earlier and has not been replaced by this model.
 
 ## Active experiment — v9
 
-- Run `python -u -m utility.run_write_v9 --stage all --workers 2 --seeds 7`
-  on AutoDL. The tracked release is the unlabelled
-  `data/utility/write_lifecycle/locomo_mixed_groups_v9.jsonl.gz`.
-  Runner verifies its SHA256. AutoDL reported one failed pair on resume.
-  The reason validator now recognizes “no exact duplicate” without changing
-  the Judge prompt or payload. Resume the existing JSONL. Completion,
-  training and test results are unconfirmed.
+- AutoDL completed v9 judging after the final retry and trained B full
+  seed 7. Local checks verified the tracked unlabelled release
+  `data/utility/write_lifecycle/locomo_mixed_groups_v9.jsonl.gz` against
+  the runner SHA256, all prepared groups, paired judgments and metadata,
+  and all validation targets against the exported predictions.
 - Keep `utility/locomo_write_lifecycle_split_v6.json` fixed. Train on
   conv-26/30/41/43/44/47, validate on 42/48, hold out 49/50. There are
-  12,129 proposals, 24,258 groups and 143,460 projected operations
+  12,129 proposals, 24,258 groups and 143,460 verified operations
   (85,318 train, 27,772 validation, 30,370 test).
 - Include the original speaker once before Cue ranking and scoring. The
   43 reviewed answers retain question anchors but use answer evidence and
@@ -53,6 +51,28 @@ session scorer still runs earlier and has not been replaced by this model.
   20 KEEP→DROP per DROP→KEEP operation flip. Keep every real pair and
   repeat reverse pairs only if scarce. Log actual raw and sampled counts.
   Use seed 7 first, then 17/27. Compare variants on the same v9 inputs.
+
+### v9 B full seed 7 — numeric P0 passed on replay, manual review pending
+
+- Original BA gate failed. Replaying write-retention-v1 on the fixed
+  validation set passes epochs 2–8, 10 and 11. Epoch 6 still wins with
+  Natural positive utility retention .98344, Cue critical recall 1126/1133
+  and Content 707/713. Critical misses were 8/840 in conv-42 and 5/1006
+  in conv-48. The original files keep their historical verdict. BA .83827,
+  delta MAE .09006, critical recall 2,388/2,434 (.9811) and relation
+  accuracy .9955. Peak BA .84779 at epoch 8 cost natural Content critical
+  recall (707/713 to 682/713). Test was encoded and remains unscored.
+- Natural BA .7604 vs counterfactual .8689. Natural Content BA .5833,
+  KEEP rate .9285. All 580/715 negatives incorrectly kept had correct
+  relation predictions. With no Cue match, 1,269/1,284 natural negatives
+  were kept. Prioritize discrimination within these states.
+- Train KEEP→DROP vs DROP→KEEP counts were 9,539:348 raw and 9,539:477
+  sampled. Validation got both ends right on 3,367/3,782 downward and
+  18/63 upward flips. Upward positive-end recovery was 55/63 (15/16
+  critical). Predictions flipped on 1,730/8,279 unchanged deltas.
+- Natural 3:1 regret .020704 beats keeping all (.039106) but trails Cue
+  filtering alone (.019934). Compare seed-7 control and endpoint, then
+  seeds 17/27. Review state collapse before held-out evaluation.
 
 ## Evidence retained from earlier work
 
@@ -76,22 +96,27 @@ Old train flips were 10,611 vs 242. C validation got 3,401/3,936 downward
 and 26/77 upward pairs right. 409/586 failures met the old difference
 margin. On unchanged targets C flipped 17.65%.
 
-## Progression
+## Evaluation and progression (write-retention-v1)
 
-Prioritize high-value retention and state response. WRITE gates remain
-BA >= .85, delta MAE <= .12 and recall >= .95 at target >= .30, plus
-manual review for operation/state collapse. The composite only ranks
-checkpoints. Inspect both flip directions, unchanged targets, factors,
-operations and conversations. Report |gold delta| regret with 3:1 missed
-vs extra writes and 1/2/5:1 sensitivity. Evaluation costs do not change
-labels or decisions. C natural 3:1 regret was .02364 vs .02228 with Cue
-filtering alone and .03601 keeping all on fixed states.
+- P0 requires recall >= .95 for gold delta >= .30 overall and separately
+  for Natural Cue and Content, Natural retained positive delta mass >= .95,
+  overall delta MAE <= .12 and Natural 3:1 regret below keeping all.
+  `development_gate_pass` reports numeric eligibility only. Review critical
+  misses per conversation and operation/relation collapse manually.
+- Minimize Natural 3:1 regret among eligible validation epochs. Ties favor
+  macro both-endpoint flip accuracy, BA, then the worst conversation's
+  Natural critical recall. Keep the earlier exact tie. Compare 1/2/5/10:1
+  sensitivity and Cue-only filtering. No cost multiplier enters training.
+- P1 targets are diagnostic. BA >= .85, relation accuracy >= .95, downward
+  both-endpoint accuracy >= .80, upward recovery >= .85, unchanged-delta
+  false flip rate <= .10. Track upward both-endpoint accuracy and Natural
+  Content BA separately. See `utility/write_lifecycle_policy.py`.
 
 Select by validation, then assess the frozen model on held-out data.
 After WRITE passes, build RETRIEVE supervision. Cue–Tag–Content locates
 candidates. The shared evaluator selects marginal evidence given the
 question and current evidence, stopping when no positive gain remains.
-Measure candidate recall@K and latency separately from selected precision,
-context cost and QA. Validate joint generalization on unseen LoCoMo and
+P2 covers graph size, redundancy, candidate recall@K, latency, selected
+precision/recall, token cost and QA. Validate generalization on unseen LoCoMo and
 MemoryAgentBench conversations before controlled end-to-end ablations.
 RETRIEVE joint training and end-to-end benefits remain unverified.

@@ -14,6 +14,7 @@ from torch.utils.data import Dataset, Sampler
 from utility.write_lifecycle_encoding import (
     ENCODING_SCHEMA_VERSION, FIELD_ROLE_IDS, OPERATION_NAMES, RELATION_STATE_IDS,
 )
+from utility.write_lifecycle_policy import CRITICAL_DELTA, write_assessment
 
 
 class IndexedLifecycleDataset(Dataset):
@@ -532,23 +533,33 @@ def classification_metrics(labels: list[int], predictions: list[int]) -> dict:
 def write_costs(rows: list[dict]) -> dict:
     """Static WRITE diagnostics only. Baselines do not replay later graph states."""
     n = len(rows)
-    missed = sum(abs(r["delta_target"]) for r in rows
-                 if r["label"] and not r["prediction"]) / n
+    missed_mass = sum(abs(r["delta_target"]) for r in rows
+                      if r["label"] and not r["prediction"])
+    missed = missed_mass / n
     extra = sum(abs(r["delta_target"]) for r in rows
                 if not r["label"] and r["prediction"]) / n
     keep_all = sum(abs(r["delta_target"]) for r in rows if not r["label"]) / n
-    mixed = sum(
-        abs(r["delta_target"]) * (3 if r["label"] else 1)
-        for r in rows
-        if (1 if OPERATION_NAMES[r["operation"]] == "WRITE_CONTENT"
-            else r["prediction"]) != r["label"]
-    ) / n
+    positive = sum(r["delta_target"] for r in rows if r["delta_target"] > 0)
+    critical = [r for r in rows if r["delta_target"] >= CRITICAL_DELTA]
+    kept = sum(r["prediction"] for r in critical)
+    mixed_missed = sum(r["delta_target"] for r in rows if r["label"]
+                       and OPERATION_NAMES[r["operation"]] == "WRITE_CUE"
+                       and not r["prediction"]) / n
+    mixed_extra = sum(abs(r["delta_target"]) for r in rows if not r["label"]
+                      and (r["prediction"] or OPERATION_NAMES[r["operation"]] == "WRITE_CONTENT")) / n
+    ratios = (1, 2, 3, 5, 10)
     return {
         "count": n,
         "false_drop_regret": missed, "false_keep_regret": extra,
-        **{f"asymmetric_regret_{a}_1": a * missed + extra for a in (1, 2, 3, 5)},
+        "positive_utility_total": positive,
+        "positive_utility_retention": 1 - missed_mass / positive if positive else None,
+        "critical_count": len(critical),
+        "critical_missed": len(critical) - kept,
+        "critical_recall": kept / len(critical) if critical else None,
+        **{f"asymmetric_regret_{a}_1": a * missed + extra for a in ratios},
         "always_keep_regret": keep_all,
-        "model_cue_keep_all_content_regret_3_1": mixed,
+        **{f"model_cue_keep_all_content_regret_{a}_1": a * mixed_missed + mixed_extra
+           for a in ratios},
         "regret_improvement_over_always_keep_3_1": (
             1 - (3 * missed + extra) / keep_all if keep_all else None
         ),
@@ -564,14 +575,10 @@ def natural_metrics(rows):
     metrics["by_operation"] = {}
     for op in sorted({r["operation"] for r in natural}):
         group = [r for r in natural if r["operation"] == op]
-        critical = [r for r in group if r["delta_target"] >= .30]
         metrics["by_operation"][OPERATION_NAMES[op]] = {
             **write_costs(group),
             **classification_metrics([r["label"] for r in group],
                                      [r["prediction"] for r in group]),
-            "critical_count": len(critical),
-            "critical_recall": (sum(r["prediction"] for r in critical) / len(critical)
-                                if critical else None),
         }
     return metrics
 
@@ -600,7 +607,7 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
         if total_target_magnitude else 0.0
     )
     metrics["critical_positive_recall"] = {}
-    for threshold in (0.10, 0.30, 0.50):
+    for threshold in (0.10, CRITICAL_DELTA, 0.50):
         critical = [row for row in rows if row["delta_target"] >= threshold]
         metrics["critical_positive_recall"][f"delta_gte_{threshold:.2f}"] = {
             "count": len(critical),
@@ -624,6 +631,7 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
         selected = [row for row in rows if row["relation_state_target"] == target]
         metrics["by_relation_state"][state_names[target]] = {
             "count": len(selected),
+            "natural": natural_metrics(selected),
             "recall": sum(
                 row["relation_state_prediction"] == target for row in selected
             ) / len(selected),
@@ -719,6 +727,18 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
                           for p in selected)
             directions[name] = {"count": len(selected), "correct": correct,
                                 "accuracy": correct / len(selected) if selected else None}
+            if name == "drop_to_keep":
+                recovered = sum(p["counterfactual"]["prediction"] for p in selected)
+                critical = [p["counterfactual"] for p in selected
+                            if p["counterfactual"]["delta_target"] >= CRITICAL_DELTA]
+                critical_kept = sum(r["prediction"] for r in critical)
+                directions[name].update({
+                    "recovered": recovered,
+                    "recovery_recall": recovered / len(selected) if selected else None,
+                    "critical_count": len(critical),
+                    "critical_recovered": critical_kept,
+                    "critical_recovery_recall": critical_kept / len(critical) if critical else None,
+                })
         unchanged = [p for p, change in zip(complete_pairs, target_changes)
                      if abs(change) <= 1e-8]
         metrics["pair_response"] = {
@@ -766,4 +786,5 @@ def summarize_predictions(rows: list[dict], factor_names: Sequence[str]) -> dict
     metrics["counts"] = dict(Counter(
         f"{OPERATION_NAMES[row['operation']]}:{row['label']}" for row in rows
     ))
+    metrics["write_assessment"] = write_assessment(metrics)
     return metrics

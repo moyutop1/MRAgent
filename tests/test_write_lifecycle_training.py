@@ -14,6 +14,8 @@ try:
     )
     from utility.write_lifecycle_encoding import build_bundle
     from utility.write_lifecycle_model import LifecycleUtilityModel
+    from utility.write_lifecycle_policy import write_assessment
+    from utility.reassess_write_validation import replay
     from utility.write_lifecycle_training import (
         IndexedLifecycleDataset,
         PairBatchSampler,
@@ -543,6 +545,16 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         ])
         metrics = summarize_predictions(rows, FACTOR_NAMES)
         self.assertEqual(metrics["pair_response"]["macro_flip_accuracy"], .5)
+        recovery = metrics["pair_response"]["drop_to_keep"]
+        self.assertEqual(recovery["recovery_recall"], 1)
+        self.assertEqual(recovery["critical_recovery_recall"], 1)
+        self.assertAlmostEqual(metrics["natural"]["positive_utility_retention"], 0)
+        self.assertIsNone(metrics["natural"]["by_operation"]["WRITE_CONTENT"]["positive_utility_retention"])
+        self.assertAlmostEqual(metrics["natural"]["asymmetric_regret_10_1"], 6.2 / 3)
+        rows[2].update(prediction=1, delta_prediction=.2)
+        reverse = summarize_predictions(rows, FACTOR_NAMES)["pair_response"]["drop_to_keep"]
+        self.assertEqual(reverse["accuracy"], 0)
+        self.assertEqual(reverse["recovery_recall"], 1)
         self.assertEqual(metrics["pair_response"]["unchanged_false_flip_rate"], 1)
         self.assertAlmostEqual(metrics["natural"]["asymmetric_regret_3_1"], 2 / 3)
         self.assertAlmostEqual(metrics["natural"]["always_keep_regret"], .4 / 3)
@@ -560,38 +572,64 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "leakage"):
             validate_evaluation_scope(bundle, {"conv-42"}, {"conv-42"})
 
-    def test_development_selection_balances_ba_critical_recall_and_pairs(self):
-        def metrics(overall_ba, critical, pair_flip):
-            return {
-                "balanced_accuracy": overall_ba,
-                "delta_mae": 0.115,
-                "critical_positive_recall": {
-                    "delta_gte_0.30": {"recall": critical},
+    @staticmethod
+    def retention_example():
+        return {
+            "balanced_accuracy": .80, "delta_mae": .12,
+            "critical_positive_recall": {"delta_gte_0.30": {"count": 20, "recall": .95}},
+            "natural": {
+                "positive_utility_retention": .95,
+                "asymmetric_regret_3_1": .02, "always_keep_regret": .04,
+                "by_operation": {
+                    op: {"critical_count": 20, "critical_recall": .95}
+                    for op in ("WRITE_CUE", "WRITE_CONTENT")
                 },
-                "pair_response": {
-                    "predicted_sign_flip_rate_on_target_flips": pair_flip,
-                },
-                "by_state_variant": {
-                    "natural": {
-                        "balanced_accuracy": 0.86,
-                        "tp": 2, "fn": 1, "tn": 3, "fp": 1,
-                    },
-                    "cue_tag_saturation": {
-                        "balanced_accuracy": 0.65,
-                        "tp": 1, "fn": 1, "tn": 5, "fp": 0,
-                    },
-                    # Single-class states do not define a meaningful BA floor.
-                    "exact_coverage": {
-                        "balanced_accuracy": 0.5,
-                        "tp": 0, "fn": 0, "tn": 7, "fp": 0,
-                    },
-                },
-            }
+            },
+            "pair_response": {"macro_flip_accuracy": .6, "unchanged_false_flip_rate": .5},
+        }
 
-        self.assertGreater(
-            development_selection_key(metrics(0.5859, 0.44, 0.25)),
-            development_selection_key(metrics(0.5862, 0.378, 0.133)),
-        )
+    def test_p0_is_independent_of_p1_and_requires_review(self):
+        metrics = self.retention_example()
+        report = write_assessment(metrics)
+        self.assertTrue(report["numeric_pass"])
+        self.assertEqual(report["review_status"], "manual_review_required")
+        self.assertFalse(report["p1"]["balanced_accuracy"]["passed"])
+        self.assertFalse(report["p1"]["unchanged_false_flip_rate"]["passed"])
+        self.assertIsNone(report["p1"]["recovery_recall"]["passed"])
+        for path, value in (
+            (("critical_positive_recall", "delta_gte_0.30", "recall"), .949),
+            (("critical_positive_recall", "delta_gte_0.30", "count"), 0),
+            (("natural", "by_operation", "WRITE_CUE", "critical_count"), 0),
+            (("natural", "by_operation", "WRITE_CONTENT", "critical_recall"), .949),
+            (("natural", "positive_utility_retention"), .949),
+            (("natural", "positive_utility_retention"), None),
+            (("natural", "positive_utility_retention"), float("nan")),
+            (("delta_mae",), .1201),
+            (("natural", "asymmetric_regret_3_1"), .04),
+        ):
+            with self.subTest(path=path, value=value):
+                candidate = self.retention_example()
+                obj = candidate
+                for part in path[:-1]:
+                    obj = obj[part]
+                obj[path[-1]] = value
+                self.assertEqual(len(write_assessment(candidate)["blockers"]), 1)
+                self.assertGreater(development_selection_key(metrics),
+                                   development_selection_key(candidate))
+
+    def test_selection_prefers_lower_natural_regret_then_correct_flips(self):
+        best = self.retention_example()
+        other = self.retention_example()
+        other["balanced_accuracy"] = .99
+        other["pair_response"]["predicted_sign_flip_rate_on_target_flips"] = 1.
+        other["natural"]["asymmetric_regret_3_1"] = .021
+        self.assertGreater(development_selection_key(best), development_selection_key(other))
+        other["natural"]["asymmetric_regret_3_1"] = .02
+        other["pair_response"]["macro_flip_accuracy"] = .5
+        self.assertGreater(development_selection_key(best), development_selection_key(other))
+        other["natural"]["asymmetric_regret_3_1"] = .001
+        other["delta_mae"] = .13
+        self.assertGreater(development_selection_key(best), development_selection_key(other))
 
     def test_development_bundle_accepts_pure_validation_without_leakage(self):
         common = {
@@ -617,9 +655,36 @@ class WriteLifecycleTrainingTests(unittest.TestCase):
             "records": [{"sample_id": "conv-42", "split": "validation"}],
         }
         validate_development_bundle(train, development)
+        development["records"][0]["split"] = "test"
+        with self.assertRaisesRegex(ValueError, "validation"):
+            validate_development_bundle(train, development)
+        development["records"][0]["split"] = "validation"
         development["records"][0]["sample_id"] = "conv-26"
         with self.assertRaisesRegex(ValueError, "leakage"):
             validate_development_bundle(train, development)
+
+    def test_replay_recovers_retention_and_rejects_other_splits(self):
+        rows = [
+            dict(case_id=str(i), sample_id="conv-42", operation=i % 2,
+                 split="validation", pair_role="natural", label=int(target > 0),
+                 prediction=int(target >= .3), delta_target=target,
+                 delta_prediction=target if target >= .3 else -.1,
+                 factor_targets=[.5] * 7, factor_predictions=[.5] * 7,
+                 relation_state_target=0, relation_state_prediction=0)
+            for i, target in enumerate((.5, .5, .02, -.2))
+        ]
+        metrics = summarize_predictions(rows, FACTOR_NAMES)
+        del metrics["natural"]["positive_utility_retention"]
+        del metrics["by_sample"]["conv-42"]["natural"]["critical_recall"]
+        history = [{"epoch": 1, "development_metrics": metrics}]
+        report = replay(history, rows, 1)
+        self.assertTrue(report["selected_matches_export"])
+        self.assertTrue(report["development_gate_pass"])
+        value = report["epochs"][0]["p0"]["natural_positive_utility_retention"]["value"]
+        self.assertAlmostEqual(value, 1 / 1.02)
+        rows[0]["split"] = "test"
+        with self.assertRaisesRegex(ValueError, "validation"):
+            replay(history, rows, 1)
 
 
 if __name__ == "__main__":

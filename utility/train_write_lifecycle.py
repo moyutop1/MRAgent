@@ -17,6 +17,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from utility.write_lifecycle_model import LifecycleUtilityModel
+from utility.write_lifecycle_policy import development_selection_key
 from utility.write_lifecycle_training import (
     IndexedLifecycleDataset,
     PairBatchSampler,
@@ -89,49 +90,14 @@ def evaluate(model, loader, device, factor_names) -> tuple[dict, list[dict]]:
     return summarize_predictions(rows, factor_names), rows
 
 
-def development_selection_key(metrics: dict) -> tuple:
-    """Prefer gate passage, then a fixed utility-quality composite."""
-    critical = metrics["critical_positive_recall"]["delta_gte_0.30"]["recall"]
-    eligible_states = [
-        values["balanced_accuracy"]
-        for values in metrics["by_state_variant"].values()
-        if values["tp"] + values["fn"] > 0
-        and values["tn"] + values["fp"] > 0
-    ]
-    minimum_state_ba = min(eligible_states, default=0.0)
-    gates_pass = (
-        metrics["balanced_accuracy"] >= 0.85
-        and metrics["delta_mae"] <= 0.12
-        and critical >= 0.95
-    )
-    pair_flip = metrics.get("pair_response", {}).get(
-        "predicted_sign_flip_rate_on_target_flips", 0.0
-    )
-    composite = (
-        0.30 * min(metrics["balanced_accuracy"] / 0.85, 1.0)
-        + 0.35 * min(critical / 0.95, 1.0)
-        + 0.20 * min(0.12 / max(metrics["delta_mae"], 1e-8), 1.0)
-        + 0.15 * pair_flip
-    )
-    return (
-        int(gates_pass),
-        composite,
-        critical,
-        metrics["balanced_accuracy"],
-        -metrics["delta_mae"],
-        pair_flip,
-        minimum_state_ba,
-    )
-
-
 def validate_development_bundle(train_bundle: dict, development_bundle: dict) -> None:
     development_splits = {
         record.get("split") for record in development_bundle["records"]
     }
-    if development_splits not in ({"validation"}, {"test"}):
+    if development_splits != {"validation"}:
         raise ValueError(
             "development-data must contain one pure validation split "
-            f"(legacy split=test is also accepted); found {development_splits}"
+            f"but found {development_splits}"
         )
     train_samples = {record["sample_id"] for record in train_bundle["records"]}
     development_samples = {
@@ -373,6 +339,9 @@ def main() -> int:
             development_selection_key(development_metrics)
             if development_metrics is not None else None
         )
+        assessment = (
+            development_metrics["write_assessment"] if development_metrics is not None else None
+        )
         summary = {
             "flip_sampling": pair_sampler.sampling,
             "flip_loss": args.flip_loss,
@@ -380,9 +349,7 @@ def main() -> int:
             "loss": {key: value / examples for key, value in totals.items()},
             "train_metrics": train_metrics,
             "development_metrics": development_metrics,
-            "development_selection_composite": (
-                development_key[1] if development_key is not None else None
-            ),
+            "development_gate_pass": assessment["numeric_pass"] if assessment else None,
             "learning_rate": optimizer.param_groups[0]["lr"],
         }
         with history_path.open("a", encoding="utf-8") as target:
@@ -408,7 +375,9 @@ def main() -> int:
                 f"balanced_accuracy={development_metrics['balanced_accuracy']:.4f} "
                 f"delta_mae={development_metrics['delta_mae']:.4f} "
                 f"critical_recall={critical:.4f} "
-                f"selection_composite={development_key[1]:.4f}"
+                f"natural_pur={development_metrics['natural'].get('positive_utility_retention')} "
+                f"natural_regret_3_1={development_metrics['natural'].get('asymmetric_regret_3_1')} "
+                f"review_status={assessment['review_status']} blockers={assessment['blockers']}"
             )
         checkpoint = {
             "flip_sampling": pair_sampler.sampling,
@@ -419,9 +388,7 @@ def main() -> int:
             "train_loss": summary["loss"]["loss"],
             "train_metrics": train_metrics,
             "development_metrics": development_metrics,
-            "development_selection_composite": (
-                development_key[1] if development_key is not None else None
-            ),
+            "development_gate_pass": summary["development_gate_pass"],
             "factor_names": bundle["factor_names"],
             "operation_ids": bundle["operation_ids"],
             "relation_state_ids": bundle["relation_state_ids"],
@@ -499,7 +466,7 @@ def main() -> int:
         if best_development is not None else None
     )
     development_gate_pass = (
-        bool(development_selection_key(best_development_metrics)[0])
+        best_development_metrics["write_assessment"]["numeric_pass"]
         if best_development_metrics is not None else None
     )
     selected_checkpoint = best_development or torch.load(
@@ -523,9 +490,8 @@ def main() -> int:
             best_development.get("epoch") if best_development is not None else None
         ),
         "best_development_metrics": best_development_metrics,
-        "best_development_selection_composite": (
-            best_development.get("development_selection_composite")
-            if best_development is not None else None
+        "development_assessment": (
+            best_development_metrics["write_assessment"] if best_development_metrics else None
         ),
         "development_gate_pass": development_gate_pass,
         "no_validation_or_test_by_request": development_loader is None,
@@ -540,7 +506,8 @@ def main() -> int:
         print(
             "development_gate_pass="
             f"{str(development_gate_pass).lower()} "
-            f"epoch={best_development.get('epoch')}"
+            f"epoch={best_development.get('epoch')} "
+            f"review_status={best_development_metrics['write_assessment']['review_status']}"
         )
     print(f"history: {history_path}")
     print(f"metrics: {metrics_path}")

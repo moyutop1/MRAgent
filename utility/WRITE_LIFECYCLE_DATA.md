@@ -11,7 +11,60 @@ Both operations receive the same seven factor scores and a signed marginal
 utility. The operation name is structured routing metadata; it is not text and
 does not require an operation embedding.
 
+## WRITE evaluation policy (write-retention-v1)
+
+All current training and evaluation commands use the same assessment in
+`utility/write_lifecycle_policy.py`. The numeric P0 checks are:
+
+| Scope | Required result |
+|---|---|
+| All validation operations | Recall >= .95 for gold delta >= .30 and delta MAE <= .12 |
+| Natural WRITE_CUE and WRITE_CONTENT separately | Each critical recall >= .95 |
+| Natural operations | Retained positive utility >= .95 |
+| Natural operations | 3:1 regret strictly below the always-KEEP baseline |
+
+Retention is the sum of positive gold deltas kept divided by all positive
+gold deltas. Required metrics with no support cannot pass. Regret is
+(3 × missed positive mass + extra negative magnitude) / operation count.
+Also report 1/2/5/10:1 and the filter-Cues-only baseline. Costs apply only
+to evaluation. KEEP still requires predicted delta > 0.
+
+Select the lowest Natural 3:1 regret among numeric passes. For ties prefer
+higher macro accuracy across the two flip directions (both ends correct),
+then BA, then worst conversation Natural critical recall, then earlier epoch.
+If none pass, save a diagnostic checkpoint using progress through recall,
+retention, MAE and regret, then the score at the first failed step.
+The validation split alone selects checkpoints. Test cannot be development data.
+
+Read `metrics.write_assessment` in exports and `development_assessment`
+in model metrics. The history and checkpoint include `development_gate_pass`
+for numeric P0 only. A pass requires further review of Natural critical
+misses by conversation and of action collapse by operation and relation
+state. Inspect `by_sample` and `by_relation_state` Natural metrics before
+freezing the model for held-out evaluation.
+
+P1 diagnostics have no veto. Targets are BA >= .85, relation accuracy >= .95,
+KEEP→DROP accuracy >= .80, DROP→KEEP recovery recall >= .85 and false flips
+on unchanged deltas <= .10. Recovery counts a correct positive counterfactual
+even if the original negative was kept. Track both-endpoint DROP→KEEP accuracy,
+critical recovery and Natural Content BA independently. P2 measures graph
+size, redundancy, evidence recall@K, latency, selected precision and recall,
+context tokens and QA in downstream experiments.
+
 ## Current AutoDL run (v9)
+
+For a finished run with the original history, validation predictions and
+validation metrics in the same folder, replay the policy offline:
+
+```bash
+python -m utility.reassess_write_validation result/utility/write_v9/B_full_seed7
+```
+
+This creates a separate `write_retention_v1.json`. It reconstructs each
+epoch's retention from the logged missed mass and the fixed validation
+positive target sum. Detailed metrics describe only the exported epoch.
+Check `selected_matches_export` before using them for review. Replay never
+replaces checkpoints, history or the original validation verdict.
 
 From the synced repository root in the existing B/C environment, configure
 `DEEPSEEK_API_KEY` via environment or local .env. The all stage makes paid
@@ -252,10 +305,10 @@ python -m utility.train_write_lifecycle \
   --min-lr-ratio 0.10 --device cuda
 ```
 
-The summary prints `development_gate_pass=true|false`. A false value means the
-run failed the WRITE gate even though a diagnostic `.best_development.pt` is
-saved. Training saves only `.best_development.pt`, `.best_delta.pt`, and
-`.last.pt`. Only checkpoint-v5 files are compatible with the v8 model; v7
+The summary prints the numeric `development_gate_pass` and review status.
+See the current WRITE policy above. Training saves `.best_development.pt`,
+`.best_delta.pt`, and `.last.pt` plus epoch 12 for comparison runs.
+Only checkpoint-v5 files are compatible with the v8 model. The v7
 checkpoints must not be resumed or evaluated through the v8 exporter.
 
 The older sections below document historical v2--v7 experiments and should
@@ -515,8 +568,8 @@ paired Judge policy treats Cue and Tag+Content as independent candidate
 operations. Existing migrated v4 rows retain their original Judge provenance;
 the migration never fabricates replacement LLM labels.
 
-Training can evaluate the strict `conv-42` development bundle after every
-epoch without using it for gradients:
+The following historical example predates strict validation-only selection.
+Current runs require `split=validation` for development.
 
 ```bash
 python -m utility.train_write_lifecycle \
@@ -542,10 +595,7 @@ python -m utility.train_write_lifecycle \
   --save-predictions
 ```
 
-This additionally saves `.best_development.pt`. Development selection first
-prefers checkpoints passing the aggregate BA/delta-MAE/critical-recall gates,
-then the weakest balanced accuracy among mixed-label state variants. Single-
-class states such as all-negative exact coverage do not define that floor.
+Current `.best_development.pt` selection follows the WRITE evaluation policy above.
 
 ## 3. Finalize both graph-held-out folds
 

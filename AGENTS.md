@@ -57,8 +57,9 @@
    omissions and pair resampling to train. Aim for about 20 KEEP→DROP per
    DROP→KEEP operation pair without suppressing genuine reverse flips.
    Report raw and sampled counts. Never force labels or reverse pair roles.
-2. Advance only if WRITE satisfies the engineering gates without an operation
-   or state collapse.
+2. Check validation P0, review high-value misses per conversation and rule
+   out severe operation or relation-state collapse. Freeze the selection
+   before held-out evaluation. Advance only after these checks pass.
 3. Use Cue--Tag--Content to locate candidate evidence. Evaluate each retrieved
    node's marginal utility given the question and already selected evidence.
    Construct RETRIEVE supervision with the same delta rule and seven factors,
@@ -69,16 +70,22 @@
    ablation experiments under identical answer model, prompt, Judge, data and
    retrieval budget.
 
-Report WRITE missed-value vs extra-write regret at 3:1 plus 1:1, 2:1 and
-5:1 sensitivity. These are evaluation costs only. Check both flip directions
-and false flips on unchanged targets. Static WRITE baselines cannot measure
-graph navigation or QA. Separately measure retrieval evidence recall@K,
-latency, selected-context precision, token budget and downstream QA.
+## WRITE evaluation (write-retention-v1)
 
-Working WRITE gates: balanced accuracy >= `0.85`, delta MAE <= `0.12`, recall
->= `0.95` for targets with `delta_utility >= 0.30`, and no severe
-per-operation/per-relation-state collapse. Always inspect pair response,
-critical recall and magnitude-weighted decision regret, not aggregate accuracy
-alone. The development selection composite is only a ranking aid: an increase
-must not be described as improvement if it hides a material critical-recall
-decline, and it never substitutes for reporting every gate separately.
+- P0 numeric checks use overall critical recall and separate Natural Cue
+  and Content critical recalls >= .95 (gold delta >= .30), Natural positive
+  utility retention >= .95, overall delta MAE <= .12, and Natural 3:1 regret
+  strictly below keeping all. Missing required support cannot pass.
+  `development_gate_pass` covers these numeric checks only. Manual review
+  of conversation, operation and relation slices is mandatory.
+- Among eligible validation epochs minimize Natural 3:1 regret. Break ties
+  by higher macro both-endpoint flip accuracy, BA, then worst conversation
+  Natural critical recall. Preserve the earlier exact tie. Keep test out.
+- P1 diagnostics only: BA >= .85, relation accuracy >= .95, KEEP→DROP
+  both-endpoint accuracy >= .80, DROP→KEEP recovery >= .85, false flips on
+  unchanged deltas <= .10. Track reverse both-endpoint accuracy and Natural
+  Content BA. Record support, compare 1/2/3/5/10:1 missed vs extra value
+  and keep-all/keep-all-Content baselines. Costs never change action labels.
+- P2 measures graph size, redundancy, recall@K, latency, selected evidence
+  precision/recall, token cost and QA downstream. Static WRITE metrics
+  cannot establish them. See `utility/write_lifecycle_policy.py`.

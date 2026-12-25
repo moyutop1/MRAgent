@@ -169,6 +169,7 @@ def main() -> int:
             "checkpoint": str(checkpoint_path),
             "checkpoint_epoch": checkpoint.get("epoch"),
             "metrics_path": str(metrics_path),
+            "write_assessment": metrics["write_assessment"],
             "accuracy": metrics["accuracy"],
             "balanced_accuracy": metrics["balanced_accuracy"],
             "negative_recall": metrics["negative_recall"],
@@ -182,7 +183,8 @@ def main() -> int:
             f"accuracy={metrics['accuracy']:.4f} "
             f"balanced_accuracy={metrics['balanced_accuracy']:.4f} "
             f"delta_mae={metrics['delta_mae']:.4f} "
-            f"decision_regret={metrics['decision_regret']:.4f}"
+            f"decision_regret={metrics['decision_regret']:.4f} "
+            f"review_status={metrics['write_assessment']['review_status']}"
         )
         del model
         if device.type == "cuda":

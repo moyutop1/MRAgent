@@ -52,7 +52,7 @@ session scorer still runs earlier and has not been replaced by this model.
   repeat reverse pairs only if scarce. Log actual raw and sampled counts.
   Use seed 7 first, then 17/27. Compare variants on the same v9 inputs.
 
-### v9 B full seed 7 — numeric P0 passed on replay, manual review pending
+### v9 B full seed 7 — numeric P0 passed, review focused on false DROPs
 
 - Original BA gate failed. Replaying write-retention-v1 on the fixed
   validation set passes epochs 2–8, 10 and 11. Epoch 6 still wins with
@@ -64,15 +64,29 @@ session scorer still runs earlier and has not been replaced by this model.
   recall (707/713 to 682/713). Test was encoded and remains unscored.
 - Natural BA .7604 vs counterfactual .8689. Natural Content BA .5833,
   KEEP rate .9285. All 580/715 negatives incorrectly kept had correct
-  relation predictions. With no Cue match, 1,269/1,284 natural negatives
-  were kept. Prioritize discrimination within these states.
+  relation predictions. With no Cue match, KEEP was 4,439/4,455 including
+  1,269/1,284 gold DROPs. With neither Tag nor Content matched, KEEP was
+  1,050/1,056 including 184/189 gold DROPs. Both conversations show
+  near-constant KEEP in these states despite delta AUROCs .743 and .726
+  respectively on pooled Natural rows. Audit within-state calibration and
+  Judge consistency (e.g. conv-48:D15:20-1 ignores SOURCE image evidence).
+- All 13 Natural critical misses had correct relation predictions. Existing
+  Cue+Tag with new Content kept 12/19 critical Cues (42: 3/9, 48: 9/10).
+  All seven retained Content. Existing Tag with new Content kept 276/282
+  critical Contents, missing two reactions in 42 and four in 48 including
+  yoga benefits and mindfulness status. Local validation_review_slices.csv
+  and validation_critical_misses_natural.csv cover epoch 6 Natural rows.
 - Train KEEP→DROP vs DROP→KEEP counts were 9,539:348 raw and 9,539:477
   sampled. Validation got both ends right on 3,367/3,782 downward and
   18/63 upward flips. Upward positive-end recovery was 55/63 (15/16
   critical). Predictions flipped on 1,730/8,279 unchanged deltas.
 - Natural 3:1 regret .020704 beats keeping all (.039106) but trails Cue
-  filtering alone (.019934). Compare seed-7 control and endpoint, then
-  seeds 17/27. Review state collapse before held-out evaluation.
+  filtering alone (.019934) in both conversations. Content filtering saved
+  8.56 negative mass and lost 6.42 positive mass. Only 1:1 favors full
+  among the five reported ratios. Keep epoch 6 as a validation reference.
+  Compare seed-7 control and endpoint, then seeds 17/27 on the same slices.
+  Before freezing, prioritize the six lost critical Contents and the
+  accessibility of the seven retained Contents with missed Cue links.
 
 ## Evidence retained from earlier work
 
@@ -98,6 +112,10 @@ margin. On unchanged targets C flipped 17.65%.
 
 ## Evaluation and progression (write-retention-v1)
 
+- User priority for WRITE: a false DROP is much more costly than a false
+  KEEP. A high KEEP rate alone does not establish harmful collapse. Check
+  lost facts and access paths, and track extra storage and retrieval noise
+  separately. No new numeric cost ratio was specified.
 - P0 requires recall >= .95 for gold delta >= .30 overall and separately
   for Natural Cue and Content, Natural retained positive delta mass >= .95,
   overall delta MAE <= .12 and Natural 3:1 regret below keeping all.
@@ -120,3 +138,21 @@ P2 covers graph size, redundancy, candidate recall@K, latency, selected
 precision/recall, token cost and QA. Validate generalization on unseen LoCoMo and
 MemoryAgentBench conversations before controlled end-to-end ablations.
 RETRIEVE joint training and end-to-end benefits remain unverified.
+
+## RETRIEVE candidate audit
+
+- Use actual embedding search results for Candidate Memory. No online LLM
+  routing or gold injection. Aim to miss no evidence, accepting broad pools.
+  Validate candidate coverage before training utility admission. For a real
+  conflict on the same fact, prefer the later grounded record at admission.
+  Preserve timestamps and both versions in coarse search.
+- On AutoDL run `python -u -m utility.audit_retrieve_recall` with the existing
+  v9 BGE snapshot. Compare Content, bound Cue–Tag–Content and their deduplicated
+  interleaving at equal node budgets. Outputs in `result/utility/retrieve_recall_v1`.
+  Candidate ranks and node catalogs are separate from evaluation labels.
+- Local inventory only, 390 validation questions (categories 1–4, report 5
+  separately). Full natural proposals cover 601/603 origin references and
+  388/390 complete questions. Static epoch 6 replay covers 596/603 and
+  383/390. Two references are invalid (conv-42 D and D10:19). An origin
+  miss need not imply a lost fact (conv-48 D7:20 appears in D7:19-1).
+  These are coverage ceilings, not measured embedding or online QA results.

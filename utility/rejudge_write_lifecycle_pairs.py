@@ -168,7 +168,7 @@ _NONPOSITIVE_REASON_PATTERNS = tuple(
 )
 
 _NEGATED_EXACT_DUPLICATE_PATTERN = re.compile(
-    r"\b(?:not|isn't|is not|wasn't|was not|aren't|are not)\s+"
+    r"\b(?:no|without|not|isn't|is not|wasn't|was not|aren't|are not)\s+"
     r"(?:an?\s+)?exact duplicate\b"
 )
 
@@ -177,7 +177,8 @@ def _reason_denies_marginal_value(reason: object) -> bool:
     normalized = " ".join(str(reason or "").casefold().split())
     # Cue-node existence is not Cue-relation duplication; exact duplication is
     # enforced from graph/state features below. Here only retain unequivocal
-    # free-text contradictions, while respecting "not an exact duplicate".
+    # free-text contradictions. Mask only the negated phrase so a separate
+    # "adds no value" or affirmative duplicate claim still triggers rejection.
     normalized = _NEGATED_EXACT_DUPLICATE_PATTERN.sub(
         "distinct proposal", normalized
     )

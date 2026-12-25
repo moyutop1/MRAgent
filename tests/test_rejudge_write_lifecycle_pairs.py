@@ -161,6 +161,32 @@ class PairedRejudgeTests(unittest.TestCase):
             0.3,
         )
 
+    def test_no_exact_duplicate_is_not_an_affirmative_duplicate_claim(self):
+        for reason in (
+            "Grounded content adds distinct information, with no exact duplicate pair present.",
+            "No exact duplicate was found in the visible state.",
+            "The cue adds a new access path without an exact duplicate.",
+        ):
+            with self.subTest(reason=reason):
+                value = paired_judgment()
+                value["natural"]["content_decision"]["reason"] = reason
+                result = validate_paired_judgment(group("natural"), group("hard_distractor"), value)
+                self.assertEqual(result["natural"]["content_decision"]["reason"], reason)
+
+    def test_duplicate_negation_does_not_override_independent_rejections(self):
+        for reason, exact, error in (
+            ("No exact duplicate, but it adds no retrieval value.", False, "contradicts its reason"),
+            ("No exact duplicate Cue, but Content is an exact duplicate.", False, "contradicts its reason"),
+            ("No exact duplicate pair present.", True, "positive delta to an exact duplicate"),
+        ):
+            with self.subTest(reason=reason):
+                value = paired_judgment()
+                value["natural"]["content_decision"]["reason"] = reason
+                with self.assertRaisesRegex(ValueError, error):
+                    validate_paired_judgment(
+                        group("natural", exact_tag_content=exact), group("hard_distractor"), value
+                    )
+
     def test_rejects_positive_delta_for_stated_exact_duplicate(self):
         natural = group("natural")
         counter = group("hard_distractor")

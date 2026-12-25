@@ -1,6 +1,6 @@
 # MRAgent lifecycle utility memory
 
-Updated 2026-12-24. See AGENTS.md for invariants and
+Updated 2026-12-25. See AGENTS.md for invariants and
 `utility/WRITE_LIFECYCLE_DATA.md` for commands. Keep this file concise.
 
 ## Decision model
@@ -26,7 +26,10 @@ session scorer still runs earlier and has not been replaced by this model.
 - Run `python -u -m utility.run_write_v9 --stage all --workers 2 --seeds 7`
   on AutoDL. The tracked release is the unlabelled
   `data/utility/write_lifecycle/locomo_mixed_groups_v9.jsonl.gz`.
-  Runner verifies its SHA256. No v9 Judge, training or test results yet.
+  Runner verifies its SHA256. AutoDL reported one failed pair on resume.
+  The reason validator now recognizes “no exact duplicate” without changing
+  the Judge prompt or payload. Resume the existing JSONL. Completion,
+  training and test results are unconfirmed.
 - Keep `utility/locomo_write_lifecycle_split_v6.json` fixed. Train on
   conv-26/30/41/43/44/47, validate on 42/48, hold out 49/50. There are
   12,129 proposals, 24,258 groups and 143,460 projected operations

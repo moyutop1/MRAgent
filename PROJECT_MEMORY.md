@@ -155,4 +155,40 @@ RETRIEVE joint training and end-to-end benefits remain unverified.
   388/390 complete questions. Static epoch 6 replay covers 596/603 and
   383/390. Two references are invalid (conv-42 D and D10:19). An origin
   miss need not imply a lost fact (conv-48 D7:20 appears in D7:19-1).
-  These are coverage ceilings, not measured embedding or online QA results.
+  These are coverage ceilings. Online QA remains unmeasured.
+- AutoDL v1 rankings verified on categories 1–4. WRITE CTC top 100 covers
+  453/603 references, 296/390 complete questions and 52/100 multi-origin
+  questions. All three WRITE routes at K=1000 cover 593/603 and 380/390,
+  missing three indexed references each (different sets). CTC needs K=1130
+  for all 596 indexed references across banks of 1070 and 1178 nodes.
+- Exploratory replay on the same validation rankings: keep the top half
+  of WRITE CTC, expand one hop by shared case-folded Cue in seed order,
+  break neighbor ties by CTC rank, backfill from CTC. At budget 100 this
+  adds 43 and loses 26 references (470 hits, 307 complete). At 50 complete
+  drops from 270 to 256. See local cue_expansion_{summary,review}.csv.
+  90/2248 retained nodes have no retained Cue. Keep a direct access path
+  when testing utility-guided traversal. No learned routing evaluated yet.
+
+## RETRIEVE supervision design
+
+- Separate RETRIEVE_EXPAND (visible Cue–Tag path before traversal) from
+  RETRIEVE_CONTENT (returned evidence node). Keep unseen descendants out
+  of EXPAND inputs. Offline route outcomes may inform supervision.
+- Use whole-conversation splits. Within each training operation aim for
+  one worthwhile natural action to two same-question constructed distractors
+  from that conversation's original graph. Preserve actual links, node text
+  and timestamps. Never invent triples or import another conversation's
+  negatives. Sampling role is not a utility label or a same-action state flip.
+  Leave validation untouched. User requests a matched 1:2 test set as well.
+- Local pilot in result/utility/retrieve_pairs_pilot uses six train questions,
+  6 natural and 12 constructed examples per operation. Manually curated
+  first-step examples verified against baseline and v9, not LLM trajectories
+  or final delta/factor labels. Route prompt scores are weak supervision.
+- Built RETRIEVE v1 from the actual nine-conversation archive with
+  `utility.build_retrieve_lifecycle_data`. Use the graph bundled with each
+  trace cache, since older baseline IDs can refer to different content.
+  Train 836 questions / 8,820 rows, test 314 / 3,558. Both operations have
+  1:2 groups in each split. Category 5 excluded. Validation 48 reserved,
+  42 absent from archive. Binary labels are weak, based on trace exposure
+  and QA origins or teacher citations. No delta/factor Judge or model run.
+  See `utility/RETRIEVE_LIFECYCLE_DATA.md` for the sampling and audit fields.

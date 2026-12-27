@@ -87,7 +87,7 @@ class FieldComparison(nn.Module):
 
 
 class LifecycleUtilityModel(nn.Module):
-    """One shared scorer for WRITE_CUE and WRITE_CONTENT.
+    """Shared lifecycle scorer. Set cue_relation_state_count=None for RETRIEVE.
 
     ``operation`` performs explicit, parameter-free dispatch.  Both routes use
     exactly the same projection, attention blocks, factor head, and signed
@@ -105,7 +105,7 @@ class LifecycleUtilityModel(nn.Module):
         dropout: float = 0.1,
         structural_dim: int = 0,
         relation_state_count: int = 9,
-        cue_relation_state_count: int = 4,
+        cue_relation_state_count: int | None = 4,
         comparison: str = "none",
     ):
         super().__init__()
@@ -369,7 +369,10 @@ class LifecycleUtilityModel(nn.Module):
             relation_logits = route_outputs[3]
             # Parameter-free route mask: Cue and Content use disjoint state
             # vocabularies while sharing the same learned auxiliary head.
-            if route == 0:
+            if self.cue_relation_state_count is None:
+                # EXPAND and SELECT have the same six semantic relations.
+                pass
+            elif route == 0:
                 relation_logits[:, self.cue_relation_state_count:] = -1e4
             else:
                 relation_logits[:, :self.cue_relation_state_count] = -1e4

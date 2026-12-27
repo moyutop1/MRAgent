@@ -1,0 +1,348 @@
+"""Train the RETRIEVE-only v1.1 baseline on AutoDL. No test data or API calls."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import random
+import re
+
+import torch
+from torch.nn import functional as F
+from torch.utils.data import DataLoader
+
+from utility.audit_retrieve_recall import SNAPSHOT
+from utility.run_write_v9 import ROOT
+from utility.write_lifecycle_data import FACTOR_NAMES, read_jsonl
+from utility.write_lifecycle_encoding import (
+    ENCODING_SCHEMA_VERSION, FIELD_ROLE_IDS, clean_text, temporal_features,
+)
+from utility.write_lifecycle_model import LifecycleUtilityModel
+from utility.write_lifecycle_training import (
+    IndexedLifecycleDataset, collate_lifecycle, forward_batch, move_batch,
+)
+
+DATA = ROOT / "data/utility/retrieve_lifecycle/semantic_v1_1/train.semantic.jsonl.gz"
+SHA = "6f63db16417fb55676ae6eca406f4b5f9d34ce10fc22d9406aca9625fb0b77b2"
+OUT = ROOT / "result/utility/retrieve_v1_1"
+OPS = ("RETRIEVE_EXPAND", "RETRIEVE_CONTENT")
+ACTIONS = ("EXPAND", "SELECT")
+RELATIONS = ("direct", "partial", "bridge", "redundant", "off_target", "unsupported")
+CONVERSATIONS = ("conv-26", "conv-30", "conv-41", "conv-43", "conv-44", "conv-47")
+FEATURES = ("question_tag", "question_focus", "question_source", "source_focus",
+            "question_best_cue", "focus_visible", "tag_explored", "question_visible")
+
+
+def load_release(path):
+    if hashlib.sha256(path.read_bytes()).hexdigest() != SHA:
+        raise ValueError("Expected the unchanged semantic_v1_1 train.semantic.jsonl.gz")
+    rows = read_jsonl(path)
+    if len(rows) != 8820 or {r["sample_id"] for r in rows} != set(CONVERSATIONS):
+        raise ValueError("Unexpected training split")
+    for start in range(0, len(rows), 3):
+        group = rows[start:start + 3]
+        first = group[0]
+        if [r["option"] for r in group] != [0, 1, 2]:
+            raise ValueError("Bad option order")
+        for row in group:
+            if any(row[k] != first[k] for k in ("group_id", "sample_id", "operation", "question_id")):
+                raise ValueError("Mixed group")
+            if row["inputs"] != dict(first["inputs"], candidate=row["inputs"]["candidate"]):
+                raise ValueError("Group has inconsistent decision states")
+    return rows
+
+
+def chunks(text):
+    # Some tool observations contain many turns. Retain the whole observation
+    # as consecutive windows instead of silently encoding just the prefix.
+    text = clean_text(re.sub(r"\bD\d+:\d+(?:-\d+)?\b", "", text))
+    while len(text) > 420:
+        end = text.rfind(" ", 0, 421)
+        end = end if end >= 200 else 420
+        yield text[:end]
+        text = text[end:].lstrip()
+    if text:
+        yield text
+
+
+def prepare(rows):
+    """Only inputs and the route determine features. Supervision is separate."""
+    vocabulary = {}
+
+    def index(text):
+        text = clean_text(text)
+        if not text:
+            raise ValueError("Empty semantic field")
+        return vocabulary.setdefault(text, len(vocabulary))
+
+    records = []
+    for row in rows:
+        op = OPS.index(row["operation"])
+        x = row["inputs"]
+        c = x["candidate"]
+        expected = {"cue", "tag"} if op == 0 else {"tag", "content", "source", "cues", "time"}
+        if set(c) != expected:
+            raise ValueError(f"Unexpected candidate fields for {OPS[op]}")
+        when = c.get("time")
+        now = temporal_features(when, when)
+        question = x["question"]
+        j = row["judgment"]
+        delta = j["delta_utility"]
+        factors = [j["scores"][k] for k in FACTOR_NAMES]
+        if (not -1 <= delta <= 1 or not all(0 <= f <= 1 for f in factors)
+                or j["action"] != (ACTIONS[op] if delta > 0 else "SKIP")):
+            raise ValueError(f"Inconsistent labels: {row['group_id']}")
+        rec = dict(case_id=f"{row['group_id']}/{row['option']}", group_id=row["group_id"],
+                   sample_id=row["sample_id"], operation=op, factor_targets=factors,
+                   relation_state_target=RELATIONS.index(j["relation_state"]),
+                   label=int(delta > 0), delta_target=delta, sample_weight=1.0)
+
+        def fields(name, values):
+            rec[name + "_indices"] = [index(t) for t, _, _ in values]
+            rec[name + "_role_ids"] = [FIELD_ROLE_IDS[role] for _, role, _ in values]
+            rec[name + "_times"] = [tm for _, _, tm in values]
+
+        query = ([(c["cue"], "CUE", now), (c["tag"], "TAG", now)] if op == 0
+                 else [(c["tag"], "TAG", now), (c["content"], "CONTENT", now)])
+        fields("query", query)
+        # Question is available before the relation head. CONTENT also sees
+        # the corrected answer SOURCE in the final context branch.
+        fields("support", [(question, "SOURCE", [0.] * 6)])
+        fields("context", [(question, "SOURCE", [0.] * 6)] +
+               [(part, "SOURCE", now) for part in chunks(c.get("source", ""))])
+        rec["neighbor_indices"] = [index(t) for t in c.get("cues", []) if clean_text(t)]
+        rec["neighbor_features"] = [now] * len(rec["neighbor_indices"])
+        state, item_ids = [], []
+        for i, evidence in enumerate(x["visible_evidence"]):
+            for part in chunks(evidence):
+                state.append((part, "CONTENT", temporal_features(part, when)))
+                item_ids.append(i)
+        for i, (cue, tag) in enumerate(x["explored_paths"], len(x["visible_evidence"])):
+            state.extend([(cue, "CUE", [0.] * 6), (tag, "TAG", [0.] * 6)])
+            item_ids.extend([i, i])
+        fields("state", state)
+        rec["state_item_ids"] = item_ids
+        records.append(rec)
+    return records, list(vocabulary)
+
+
+def embed(texts, batch_size):
+    if not (SNAPSHOT / "config.json").is_file():
+        raise FileNotFoundError(f"Missing local WRITE BGE snapshot: {SNAPSHOT}")
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    from sentence_transformers import SentenceTransformer
+    encoder = SentenceTransformer(str(SNAPSHOT), device="cuda")
+    vectors = encoder.encode(texts, batch_size=batch_size, normalize_embeddings=True,
+                             convert_to_numpy=True, show_progress_bar=True)
+    emb = torch.as_tensor(vectors, dtype=torch.float32)
+    if emb.shape != (len(texts), 384) or not torch.isfinite(emb).all():
+        raise ValueError("Unexpected BGE embeddings")
+    return emb
+
+
+def dataset(records, emb):
+    # Fixed cosine comparisons use only runtime fields, never a group rank,
+    # hidden descendants, sampling role, reference answer or gold relation.
+    for r in records:
+        q = emb[r["support_indices"][0]]
+        first, second = r["query_indices"]
+        tag, focus = (first, second) if r["operation"] else (second, first)
+        cues = r["neighbor_indices"] if r["operation"] else [focus]
+        visible = [i for i, role in zip(r["state_indices"], r["state_role_ids"])
+                   if role == FIELD_ROLE_IDS["CONTENT"]]
+        explored = [i for i, role in zip(r["state_indices"], r["state_role_ids"])
+                    if role == FIELD_ROLE_IDS["TAG"]]
+        source = r["context_indices"][1:]
+
+        def best(vector, indices):
+            return (emb[indices] @ vector).max().item() if indices else 0.
+
+        r["structural_features"] = [
+            (q @ emb[tag]).item(), (q @ emb[focus]).item(), best(q, source),
+            best(emb[focus], source), best(q, cues), best(emb[focus], visible),
+            best(emb[tag], explored), best(q, visible)]
+    return IndexedLifecycleDataset(dict(
+        schema_version=ENCODING_SCHEMA_VERSION, field_role_ids=FIELD_ROLE_IDS,
+        state_encoding="field-separated-with-item-binding", embeddings=emb, records=records,
+        input_dim=emb.shape[1] + 10, field_role_dim=4, structural_dim=len(FEATURES)))
+
+
+def batches(data, batch_size, seed=None):
+    # Shuffle whole triples, not labels. Group by approximate state length
+    # to limit padding of the many empty-state examples.
+    ids = list(range(0, len(data), 3))
+    rng = random.Random(seed)
+    if seed is not None:
+        rng.shuffle(ids)
+        ids.sort(key=lambda i: len(data.records[i]["state_indices"]) // 8)
+    step = batch_size // 3
+    blocks = [[i + off for i in ids[b:b + step] for off in range(3)]
+              for b in range(0, len(ids), step)]
+    if seed is not None:
+        rng.shuffle(blocks)
+    return DataLoader(data, batch_sampler=blocks, collate_fn=collate_lifecycle)
+
+
+def objective(pred, b):
+    # Continuous pair gaps also handle all-negative and multi-positive groups.
+    delta, gold = pred["delta_utility"], b["delta_target"]
+    err = (delta - gold).reshape(-1, 3)
+    gaps = err[:, :, None] - err[:, None, :]
+    return (F.smooth_l1_loss(delta, gold, beta=.1)
+            + .15 * F.binary_cross_entropy_with_logits(4 * pred["utility_logit"], b["label"])
+            + .2 * F.mse_loss(pred["factor_scores"], b["factor_targets"])
+            + .1 * F.cross_entropy(pred["relation_logits"], b["relation_state_target"])
+            + .25 * F.smooth_l1_loss(gaps, torch.zeros_like(gaps), beta=.1))
+
+
+def metrics(rows):
+    n = len(rows)
+    tp = sum(r["gold"] > 0 and r["pred"] > 0 for r in rows)
+    p = sum(r["gold"] > 0 for r in rows)
+    selected = sum(r["pred"] > 0 for r in rows)
+    critical = [r for r in rows if r["gold"] >= .30]
+    missed = sum(max(0, r["gold"]) for r in rows if r["pred"] <= 0)
+    extra = sum(max(0, -r["gold"]) for r in rows if r["pred"] > 0)
+    return dict(n=n, positives=p, selected=selected, false_skip=p-tp, false_admit=selected-tp,
+                recall=tp/p if p else None, precision=tp/selected if selected else None,
+                critical_count=len(critical), critical_missed=sum(r["pred"] <= 0 for r in critical),
+                critical_recall=sum(r["pred"] > 0 for r in critical)/len(critical) if critical else None,
+                mae=sum(abs(r["pred"]-r["gold"]) for r in rows)/n,
+                relation_accuracy=sum(r["relation"] == r["gold_relation"] for r in rows)/n,
+                regret_3_to_1=(3*missed+extra)/n,
+                admit_all_regret=sum(max(0, -r["gold"]) for r in rows)/n)
+
+
+@torch.no_grad()
+def evaluate(model, data, batch_size, device):
+    model.eval()
+    rows = []
+    for raw in batches(data, batch_size):
+        out = forward_batch(model, move_batch(raw, device))
+        delta = out["delta_utility"].tolist()
+        relation = out["relation_logits"].argmax(1).tolist()
+        factors = out["factor_scores"].tolist()
+        for i, value in enumerate(delta):
+            op = raw["operation"][i].item()
+            if not math.isfinite(value):
+                raise ValueError("Non-finite validation prediction")
+            rows.append(dict(case_id=raw["case_id"][i], operation=OPS[op],
+                             gold=round(raw["delta_target"][i].item(), 5), pred=value,
+                             action=ACTIONS[op] if value > 0 else "SKIP",
+                             gold_relation=RELATIONS[raw["relation_state_target"][i].item()],
+                             relation=RELATIONS[relation[i]], factors=dict(zip(FACTOR_NAMES, factors[i])),
+                             has_history=not raw["state_item_mask"][i].all().item()))
+    slices = defaultdict(list)
+    for r in rows:
+        slices[r["operation"]].append(r)
+        slices["history" if r["has_history"] else "initial"].append(r)
+    return {"overall": metrics(rows), **{k:metrics(v) for k,v in slices.items()}}, rows
+
+
+def dump(path, obj):
+    path.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n", encoding="utf8")
+
+
+def fit(train, dev, args, device):
+    torch.manual_seed(args.seed)
+    config = dict(input_dim=train.input_dim, hidden_dim=args.hidden_dim, num_heads=args.heads,
+                  comparison="field", structural_dim=len(FEATURES),
+                  relation_state_count=len(RELATIONS), cue_relation_state_count=None)
+    model = LifecycleUtilityModel(**config).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=.01)
+    folder = args.output
+    best = None
+    for epoch in range(1, args.epochs + 1):
+        model.train()
+        total = 0.
+        for raw in batches(train, args.batch_size, args.seed + epoch):
+            b = move_batch(raw, device)
+            opt.zero_grad(set_to_none=True)
+            loss = objective(forward_batch(model, b), b)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
+            opt.step()
+            total += loss.item() * len(raw["case_id"])
+        report = dict(epoch=epoch, train_loss=total/len(train))
+        if dev is not None:
+            stats, predictions = evaluate(model, dev, args.batch_size, device)
+            report["internal_validation"] = stats
+            key = (sum(stats[op]["regret_3_to_1"] for op in OPS)/2, stats["overall"]["mae"])
+            save = best is None or key < best
+            if save:
+                best = key
+                dump(folder/"validation_metrics.json", dict(epoch=epoch, **stats))
+                with (folder/"validation_predictions.jsonl").open("w", encoding="utf8") as f:
+                    for r in predictions:
+                        f.write(json.dumps(r, allow_nan=False) + "\n")
+        else:
+            save = epoch == args.epochs
+        if save:
+            target = folder / ("model.best_internal.pt" if dev is not None else "model.final.pt")
+            temp = target.with_suffix(".tmp")
+            torch.save(dict(model_state_dict=model.state_dict(), config=model.checkpoint_config(),
+                            epoch=epoch, relations=RELATIONS, factors=FACTOR_NAMES,
+                            operations=OPS, features=FEATURES, snapshot=str(SNAPSHOT),
+                            source_sha256=SHA, holdout=args.holdout), temp)
+            temp.replace(target)
+        with (folder/"history.jsonl").open("a", encoding="utf8") as f:
+            f.write(json.dumps(report, allow_nan=False) + "\n")
+        print("epoch", epoch, "loss", round(report["train_loss"], 5),
+              report.get("internal_validation", {}).get("overall", {}), "saved", save, flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--data", type=Path, default=DATA)
+    p.add_argument("--output", type=Path)
+    p.add_argument("--holdout", choices=(*CONVERSATIONS, "none"), default="conv-47")
+    p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--epochs", type=int)
+    p.add_argument("--batch-size", type=int, default=60)
+    p.add_argument("--embed-batch-size", type=int, default=128)
+    p.add_argument("--lr", type=float, default=1e-4)
+    p.add_argument("--hidden-dim", type=int, default=384)
+    p.add_argument("--heads", type=int, default=6)
+    p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
+    args = p.parse_args()
+    if args.holdout == "none" and args.epochs is None:
+        p.error("Set --epochs explicitly for a full train refit")
+    if args.epochs is None:
+        args.epochs = 16
+    if (min(args.epochs, args.batch_size, args.embed_batch_size, args.hidden_dim, args.heads) < 1
+            or args.batch_size % 3 or args.hidden_dim % args.heads or not 0 < args.lr < 1):
+        p.error("Invalid hyperparameters. Batch size must be a multiple of 3.")
+    if args.output is None:
+        args.output = OUT / f"{args.holdout}_seed{args.seed}"
+    rows = load_release(args.data)
+    records, texts = prepare(rows)
+    training = [r for r in records if r["sample_id"] != args.holdout]
+    validation = [r for r in records if r["sample_id"] == args.holdout]
+    summary = dict(data_sha256=SHA, snapshot=str(SNAPSHOT), unique_texts=len(texts),
+                   train=Counter(r["sample_id"] for r in training),
+                   internal_validation=Counter(r["sample_id"] for r in validation),
+                   options=vars(args) | {"output": str(args.output), "data": str(args.data)})
+    print(json.dumps(summary), flush=True)
+    if args.check_only:
+        return
+    if not torch.cuda.is_available():
+        p.error("CUDA required on AutoDL")
+    if args.output.exists() and any(args.output.iterdir()):
+        p.error("Output directory not empty. Choose a new --output.")
+    args.output.mkdir(parents=True, exist_ok=True)
+    dump(args.output/"run.json", summary)
+    torch.set_num_threads(1)
+    emb = embed(texts, args.embed_batch_size)
+    torch.cuda.empty_cache()
+    train = dataset(training, emb)
+    dev = dataset(validation, emb) if validation else None
+    fit(train, dev, args, torch.device("cuda"))
+    print("Completed:", args.output, flush=True)
+
+
+if __name__ == "__main__":
+    main()

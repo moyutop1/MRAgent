@@ -1,5 +1,36 @@
 # RETRIEVE v1 配对数据
 
+## v1.1 语义标注训练
+
+在 AutoDL 仓库根目录将 `train.semantic.jsonl.gz` 放在
+`data/utility/retrieve_lifecycle/semantic_v1_1/`，保留发布时的压缩字节。
+使用之前 WRITE v9 的 mra 环境和相同 BGE 快照，无需下载模型或调用 Judge。
+
+```bash
+/root/miniconda3/envs/mra/bin/python -m utility.train_retrieve_v1 --check-only
+bash utility/run_retrieve_v1.sh
+```
+
+脚本只读训练集，对比 SHA256，并直接读取 v1.1 已修订的 SOURCE。
+首轮从头初始化 RETRIEVE 模型，复用生命周期骨干，EXPAND 与 CONTENT
+共用六类关系和相同的效用头。训练目标包含连续效用、正负方向、七因子、
+关系分类和同组三个候选的效用差，允许同组多个正例或全部跳过。
+每批 60 条，按完整三元组取样。推断时严格按 delta > 0 决定动作。
+
+默认在原训练集内部整段留出 conv-47，其他五个会话共 7,446 条用于拟合。
+内部验证 1,374 条，按两种操作平均的 3:1 效用损失最小选轮次，同分取
+总体 MAE 更低者。3:1 只是首轮实验假设。报告同时包含全部准入的基线、
+关键召回和分操作、分历史状态指标。这里没有使用正式验证会话 42/48
+或测试会话 49/50，不能将内部指标当作最终测试成绩。
+
+结果放在 `result/utility/retrieve_v1_1/conv-47_seed7/`，同级 results.zip
+仅含日志、配置、逐轮指标及内部验证预测，权重留在 AutoDL。审查指标并
+冻结轮次后，可用 `HOLDOUT=none EPOCHS=已确定的整数 bash utility/run_retrieve_v1.sh`
+在全部 8,820 条上重新拟合，输出到 none_seed7。此流程不加载 WRITE 权重，
+也不进行联合训练、在线检索或测试集评估。
+
+## v1 弱监督构造
+
 在仓库根目录执行 `python -m utility.build_retrieve_lifecycle_data`。程序直接读取
 `data/utility/trace/locomo_retrieval_trajectory.tar.gz`、`data/dataset_locomo.json`
 和 `utility/locomo_write_lifecycle_split_v6.json`，无需下载模型或调用 API。

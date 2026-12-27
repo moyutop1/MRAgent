@@ -1,4 +1,4 @@
-"""Train the RETRIEVE-only v1.1 baseline on AutoDL. No test data or API calls."""
+"""Train the RETRIEVE-only v1.1 baseline or v1.2.1 history comparison on AutoDL."""
 from __future__ import annotations
 
 import argparse
@@ -16,6 +16,7 @@ from torch.nn import functional as F
 from torch.utils.data import DataLoader
 
 from utility.audit_retrieve_recall import SNAPSHOT
+from utility.retrieve_positive_mix import epoch_groups
 from utility.run_write_v9 import ROOT
 from utility.write_lifecycle_data import FACTOR_NAMES, read_jsonl
 from utility.write_lifecycle_encoding import (
@@ -29,6 +30,8 @@ from utility.write_lifecycle_training import (
 DATA = ROOT / "data/utility/retrieve_lifecycle/semantic_v1_1/train.semantic.jsonl.gz"
 SHA = "6f63db16417fb55676ae6eca406f4b5f9d34ce10fc22d9406aca9625fb0b77b2"
 OUT = ROOT / "result/utility/retrieve_v1_1"
+HISTORY_DATA = DATA.parent.parent / "history_v1_2/train.semantic.jsonl.gz"
+HISTORY_SHA = "3ee9bacc6d3503b27bb4438790b82e2d5b2bca2ef38c521cb26243771307b57a"
 OPS = ("RETRIEVE_EXPAND", "RETRIEVE_CONTENT")
 ACTIONS = ("EXPAND", "SELECT")
 RELATIONS = ("direct", "partial", "bridge", "redundant", "off_target", "unsupported")
@@ -37,12 +40,16 @@ FEATURES = ("question_tag", "question_focus", "question_source", "source_focus",
             "question_best_cue", "focus_visible", "tag_explored", "question_visible")
 
 
-def load_release(path):
-    if hashlib.sha256(path.read_bytes()).hexdigest() != SHA:
-        raise ValueError("Expected the unchanged semantic_v1_1 train.semantic.jsonl.gz")
+def load_release(path, arm="baseline"):
+    expected = SHA if arm == "baseline" else HISTORY_SHA
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise ValueError(f"Unexpected {arm} data at {path}, expected SHA256 {expected}")
     rows = read_jsonl(path)
-    if len(rows) != 8820 or {r["sample_id"] for r in rows} != set(CONVERSATIONS):
+    if len(rows) != (8820 if arm == "baseline" else 12675) or {r["sample_id"] for r in rows} != set(CONVERSATIONS):
         raise ValueError("Unexpected training split")
+    # The pinned v1.2 archive begins with the unchanged 8,820 v1.1 rows.
+    if arm == "resample":
+        rows = rows[:8820]
     for start in range(0, len(rows), 3):
         group = rows[start:start + 3]
         first = group[0]
@@ -171,10 +178,10 @@ def dataset(records, emb):
         input_dim=emb.shape[1] + 10, field_role_dim=4, structural_dim=len(FEATURES)))
 
 
-def batches(data, batch_size, seed=None):
+def batches(data, batch_size, seed=None, *, starts=None):
     # Shuffle whole triples, not labels. Group by approximate state length
     # to limit padding of the many empty-state examples.
-    ids = list(range(0, len(data), 3))
+    ids = list(range(0, len(data), 3)) if starts is None else list(starts)
     rng = random.Random(seed)
     if seed is not None:
         rng.shuffle(ids)
@@ -207,7 +214,11 @@ def metrics(rows):
     critical = [r for r in rows if r["gold"] >= .30]
     missed = sum(max(0, r["gold"]) for r in rows if r["pred"] <= 0)
     extra = sum(max(0, -r["gold"]) for r in rows if r["pred"] > 0)
+    positive_mass = sum(max(0, r["gold"]) for r in rows)
     return dict(n=n, positives=p, selected=selected, false_skip=p-tp, false_admit=selected-tp,
+                missed_positive_mass=missed, admitted_negative_mass=extra,
+                positive_retention=1-missed/positive_mass if positive_mass else None,
+                regret_5_to_1=(5*missed+extra)/n, regret_10_to_1=(10*missed+extra)/n,
                 recall=tp/p if p else None, precision=tp/selected if selected else None,
                 critical_count=len(critical), critical_missed=sum(r["pred"] <= 0 for r in critical),
                 critical_recall=sum(r["pred"] > 0 for r in critical)/len(critical) if critical else None,
@@ -239,7 +250,9 @@ def evaluate(model, data, batch_size, device):
     slices = defaultdict(list)
     for r in rows:
         slices[r["operation"]].append(r)
-        slices["history" if r["has_history"] else "initial"].append(r)
+        state = "history" if r["has_history"] else "initial"
+        slices[state].append(r)
+        slices[state + "_" + r["operation"]].append(r)
     return {"overall": metrics(rows), **{k:metrics(v) for k,v in slices.items()}}, rows
 
 
@@ -255,11 +268,16 @@ def fit(train, dev, args, device):
     model = LifecycleUtilityModel(**config).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=.01)
     folder = args.output
+    arm = getattr(args, "arm", "baseline")
     best = None
     for epoch in range(1, args.epochs + 1):
         model.train()
         total = 0.
-        for raw in batches(train, args.batch_size, args.seed + epoch):
+        starts = mix = None
+        if arm != "baseline":
+            starts, mix = epoch_groups(train.records, args.seed, epoch, control=arm == "resample")
+        seen = 0
+        for raw in batches(train, args.batch_size, args.seed + epoch, starts=starts):
             b = move_batch(raw, device)
             opt.zero_grad(set_to_none=True)
             loss = objective(forward_batch(model, b), b)
@@ -267,7 +285,12 @@ def fit(train, dev, args, device):
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
             opt.step()
             total += loss.item() * len(raw["case_id"])
-        report = dict(epoch=epoch, train_loss=total/len(train))
+            seen += len(raw["case_id"])
+        if seen != (mix["fit_rows"] if mix else len(train)):
+            raise ValueError("Incomplete training epoch")
+        report = dict(epoch=epoch, train_loss=total/seen)
+        if mix:
+            report["training_mix"] = mix
         if dev is not None:
             stats, predictions = evaluate(model, dev, args.batch_size, device)
             report["internal_validation"] = stats
@@ -287,7 +310,8 @@ def fit(train, dev, args, device):
             torch.save(dict(model_state_dict=model.state_dict(), config=model.checkpoint_config(),
                             epoch=epoch, relations=RELATIONS, factors=FACTOR_NAMES,
                             operations=OPS, features=FEATURES, snapshot=str(SNAPSHOT),
-                            source_sha256=SHA, holdout=args.holdout), temp)
+                            source_sha256=SHA if arm == "baseline" else HISTORY_SHA,
+                            arm=arm, holdout=args.holdout), temp)
             temp.replace(target)
         with (folder/"history.jsonl").open("a", encoding="utf8") as f:
             f.write(json.dumps(report, allow_nan=False) + "\n")
@@ -297,7 +321,8 @@ def fit(train, dev, args, device):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--data", type=Path, default=DATA)
+    p.add_argument("--arm", choices=("baseline", "history", "resample"), default="baseline")
+    p.add_argument("--data", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--holdout", choices=(*CONVERSATIONS, "none"), default="conv-47")
     p.add_argument("--seed", type=int, default=7)
@@ -309,6 +334,15 @@ def main():
     p.add_argument("--heads", type=int, default=6)
     p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
     args = p.parse_args()
+    balanced = args.arm != "baseline"
+    if balanced and args.holdout != "conv-47":
+        p.error("v1.2.1 requires conv-47 as the internal holdout")
+    if args.data is None:
+        args.data = HISTORY_DATA if balanced else DATA
+        if balanced and not args.data.is_file():
+            local = HISTORY_DATA.parent / "release" / HISTORY_DATA.name
+            if local.is_file():
+                args.data = local
     if args.holdout == "none" and args.epochs is None:
         p.error("Set --epochs explicitly for a full train refit")
     if args.epochs is None:
@@ -317,15 +351,22 @@ def main():
             or args.batch_size % 3 or args.hidden_dim % args.heads or not 0 < args.lr < 1):
         p.error("Invalid hyperparameters. Batch size must be a multiple of 3.")
     if args.output is None:
-        args.output = OUT / f"{args.holdout}_seed{args.seed}"
-    rows = load_release(args.data)
+        root = OUT.parent / f"retrieve_v1_2_1_{args.arm}" if balanced else OUT
+        args.output = root / f"{args.holdout}_seed{args.seed}"
+    rows = load_release(args.data, args.arm)
     records, texts = prepare(rows)
     training = [r for r in records if r["sample_id"] != args.holdout]
     validation = [r for r in records if r["sample_id"] == args.holdout]
-    summary = dict(data_sha256=SHA, snapshot=str(SNAPSHOT), unique_texts=len(texts),
+    summary = dict(data_sha256=HISTORY_SHA if balanced else SHA, snapshot=str(SNAPSHOT), unique_texts=len(texts),
                    train=Counter(r["sample_id"] for r in training),
                    internal_validation=Counter(r["sample_id"] for r in validation),
                    options=vars(args) | {"output": str(args.output), "data": str(args.data)})
+    if balanced:
+        if len(training) != (7446 if args.arm == "resample" else 11301) or len(validation) != 1374:
+            raise ValueError("Unexpected internal split")
+        _, mix = epoch_groups(training, args.seed, 1, control=args.arm == "resample")
+        summary.update(arm=args.arm, epoch_1=mix, pool_groups=len(training)//3,
+                       fit_pool=summary.pop("train"))
     print(json.dumps(summary), flush=True)
     if args.check_only:
         return

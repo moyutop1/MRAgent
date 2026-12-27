@@ -1,0 +1,66 @@
+"""Train-only sampling of complete triples. Never apply this to evaluation data."""
+from collections import defaultdict, Counter
+import hashlib
+import random
+
+# (operation id, has history) -> group counts with 0, 1, 2, 3 positive options
+# All 409 positive-bearing history groups are retained in each main-arm epoch.
+QUOTAS = {
+    (0, False): (3, 146, 48, 4),
+    (1, False): (33, 325, 224, 33),
+    (0, True): (18, 87, 23, 6),
+    (1, True): (117, 197, 75, 21),
+}
+FIT = {'conv-26', 'conv-30', 'conv-41', 'conv-43', 'conv-44'}
+
+
+def epoch_groups(records, seed, epoch, control=False):
+    if epoch < 1 or len(records) % 3:
+        raise ValueError('Expected full triples and one-based epoch')
+    pools = defaultdict(list)
+    seen = set()
+    for i in range(0, len(records), 3):
+        group = records[i:i+3]
+        first = group[0]
+        key = (first['operation'], bool(first['state_indices']))
+        gid = first['group_id']
+        if (gid in seen or key not in QUOTAS or first['sample_id'] not in FIT or
+                any(r['sample_id'] != first['sample_id'] or r['group_id'] != gid or
+                    (r['operation'], bool(r['state_indices'])) != key or
+                    r['case_id'] != f'{gid}/{j}' for j, r in enumerate(group))):
+            raise ValueError('Bad fit group: ' + gid)
+        seen.add(gid)
+        pools[key, sum(r['delta_target'] > 0 for r in group)].append(i)
+    ids = []
+    for key, quotas in QUOTAS.items():
+        for positives, count in enumerate(quotas):
+            pool = pools[key, positives]
+            if not pool or (len(pool) < count and not (control and key[1])):
+                raise ValueError(f'Insufficient groups for {key}, {positives} positives')
+            if not control and key[1] and positives and len(pool) != count:
+                raise ValueError('Unexpected positive history pool')
+            # A fixed shuffled ring gives disjoint successive windows until wraparound.
+            # Only the v1.1 control may wrap more than once in a single epoch.
+            random.Random(f'balanced:{seed}:{key}:{positives}').shuffle(pool)
+            start = (epoch-1)*count
+            ids.extend(pool[j % len(pool)] for j in range(start, start+count))
+    if not control and len(set(ids)) != len(ids):
+        raise ValueError('Duplicate in main epoch')
+    metrics = {}
+    for op, title in [(0, 'expand'), (1, 'content'), (None, 'all')]:
+        for h in (False, True):
+            selected = [i for i in ids if bool(records[i]['state_indices']) == h
+                        and (op is None or records[i]['operation'] == op)]
+            rows = [r for i in selected for r in records[i:i+3]]
+            p = sum(r['delta_target'] > 0 for r in rows)
+            metrics[title + ('_history' if h else '_initial')] = dict(
+                n=len(rows), positive=p, rate=p/len(rows), distinct_groups=len(set(selected)),
+                critical=sum(r['delta_target'] >= .30 for r in rows))
+    if (len(ids) != 1360 or metrics['all_history']['n'] != 1632 or
+            metrics['all_history']['positive'] != 561 or
+            (not control and metrics['all_history']['critical'] != 209)):
+        raise ValueError('Unexpected exposure counts')
+    digest = hashlib.sha256('\n'.join(records[i]['group_id'] for i in ids).encode()).hexdigest()
+    return ids, dict(fit_rows=3*len(ids), history_fraction=1632/(3*len(ids)),
+                     group_order_sha256=digest, exposures=metrics,
+                     by_conversation=Counter(records[i]['sample_id'] for i in ids))

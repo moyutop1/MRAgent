@@ -7,6 +7,7 @@ import unittest
 
 import torch
 
+from utility.retrieve_positive_mix import epoch_groups
 from utility.train_retrieve_v1 import (
     FACTOR_NAMES, LifecycleUtilityModel, OPS, RELATIONS, batches, dataset,
     evaluate, fit, metrics, prepare,
@@ -60,6 +61,50 @@ class RetrieveTrainingTest(unittest.TestCase):
         self.assertEqual(report["critical_missed"], 1)
         self.assertEqual(report["false_skip"], 1)
         self.assertEqual(report["false_admit"], 1)
+        self.assertAlmostEqual(report["positive_retention"], 1/3)
+        self.assertAlmostEqual(report["regret_5_to_1"], 1.7/3)
+        self.assertAlmostEqual(report["regret_10_to_1"], 3.2/3)
+        self.assertIsNone(metrics(rows[-1:])["positive_retention"])
+
+    def test_history_mix(self):
+        # Synthetic triple histograms from the frozen fit pools. No local labels needed.
+        records = []
+        def add(op, history, counts):
+            for positives, count in enumerate(counts):
+                for _ in range(count):
+                    gid = str(len(records)//3)
+                    for j in range(3):
+                        records.append(dict(sample_id="conv-26", operation=op,
+                                            group_id=gid, case_id=f"{gid}/{j}",
+                                            state_indices=[1] if history else [],
+                                            delta_target=.1 if j < positives else 0.))
+
+        add(0, False, (14, 618, 205, 19))
+        add(1, False, (76, 741, 511, 76))
+        add(0, True, (8, 29, 8, 3))
+        add(1, True, (60, 63, 41, 10))
+        control, control_mix = epoch_groups(records, 7, 1, control=True)
+        self.assertEqual(control_mix["exposures"]["all_history"]["distinct_groups"], 222)
+        self.assertLess(len(set(control)), len(control))
+        add(0, True, (447, 58, 15, 3))
+        add(1, True, (583, 134, 34, 11))
+        positives = [r for r in records if r["state_indices"] and r["delta_target"] > 0]
+        for r in positives[:209]:
+            r["delta_target"] = .3
+        starts, mix = epoch_groups(records, 7, 1)
+        self.assertEqual(len(set(starts)), 1360)
+        self.assertEqual(mix["fit_rows"], 4080)
+        self.assertEqual(mix["exposures"]["all_history"]["positive"], 561)
+        self.assertEqual(mix["exposures"]["all_history"]["critical"], 209)
+        self.assertEqual(mix["exposures"]["all_history"]["n"], 1632)
+        self.assertEqual(starts, epoch_groups(records, 7, 1)[0])
+        self.assertNotEqual(starts, epoch_groups(records, 7, 2)[0])
+        self.assertEqual([i for i in starts if not records[i]["state_indices"]],
+                         [i for i in control if not records[i]["state_indices"]])
+        for r in records[:3]:
+            r["sample_id"] = "conv-47"
+        with self.assertRaisesRegex(ValueError, "Bad fit group"):
+            epoch_groups(records, 7, 1)
 
     def test_training_roundtrip(self):
         records, texts = prepare(examples())

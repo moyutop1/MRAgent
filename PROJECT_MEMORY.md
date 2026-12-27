@@ -1,7 +1,11 @@
 # MRAgent lifecycle utility memory
 
-Updated 2026-12-25. See AGENTS.md for invariants and
+Updated 2026-12-27. See AGENTS.md for invariants and
 `utility/WRITE_LIFECYCLE_DATA.md` for commands. Keep this file concise.
+
+Sync training code, launchers, tests and instructions through Git. Test
+locally, commit and push, then pull on AutoDL. Transfer only the required
+data separately. Do not bundle training code with data for upload.
 
 ## Decision model
 
@@ -171,6 +175,16 @@ RETRIEVE joint training and end-to-end benefits remain unverified.
 
 ## RETRIEVE supervision design
 
+- User decision 2026-12-27: hold all WRITE + RETRIEVE joint training,
+  including pilots, until every pre-joint criterion passes. Stable
+  marginal utility decisions with prior evidence are mandatory. Increase
+  the fraction of history-bearing training groups substantially for both
+  operations. Keep internal development at its original distribution.
+  Report distinct groups separately from repeated training exposures.
+  Check both operations, history and their intersections, calibration,
+  relation behavior, seed stability and cross-conversation generalization
+  before moving on. Missing evidence is pending. Retention of WRITE
+  performance after joint training can only be tested in the joint stage.
 - Separate RETRIEVE_EXPAND (visible Cue–Tag path before traversal) from
   RETRIEVE_CONTENT (returned evidence node). Keep unseen descendants out
   of EXPAND inputs. Offline route outcomes may inform supervision.
@@ -190,5 +204,48 @@ RETRIEVE joint training and end-to-end benefits remain unverified.
   Train 836 questions / 8,820 rows, test 314 / 3,558. Both operations have
   1:2 groups in each split. Category 5 excluded. Validation 48 reserved,
   42 absent from archive. Binary labels are weak, based on trace exposure
-  and QA origins or teacher citations. No delta/factor Judge or model run.
+  and QA origins or teacher citations. Base files retain weak labels.
   See `utility/RETRIEVE_LIFECYCLE_DATA.md` for the sampling and audit fields.
+- AutoDL RETRIEVE-only v1.1 seed 7, internal conv-47 (150 questions).
+  Verified release hash, 16 epochs and all 1,374 exported predictions
+  against train labels. Epoch 14 had the lowest operation-macro 3:1
+  regret (.07176 vs .07828 admitting all). Pooled regret .06680 vs
+  .07694, critical recall 325/342, MAE .24354. CONTENT improved (.05578
+  vs .07397, 199/206 critical), EXPAND worsened (.08774 vs .08259,
+  126/136). With history, only 9/15 critical were retained across 132
+  candidates from 27 questions, regret .15432 vs .08023. All 17 critical
+  misses predicted off_target. No epoch beat admit-all on both operations
+  and the history slice together. Local epoch_review and critical_misses
+  CSVs in result/utility/retrieve_v1_1. Internal reference only. For any
+  joint comparison holding out conv-47, exclude it from WRITE training
+  and initialization too. The v9 WRITE reference trained on conv-47.
+- RETRIEVE history v1.2 local release in
+  `data/utility/retrieve_lifecycle/history_v1_2/release/`. Per user,
+  primary expansion uses real navigation events with new blind judgments.
+  Resampling is a matched control only. No joint training. Fit 26/30/41/43/44
+  only. Keep original conv-47 internal dev unchanged. Do not rotate this
+  release into other folds without rebuilding their train-only expansion.
+  Rechecked pre-round state, source, uniqueness and 125 Codex batch outputs
+  for 523 new EXPAND and 762 new CONTENT triples (501 questions). One
+  observed action and two graph alternatives per group. 27 review notes.
+  Only 255/1,285 added groups contain a positive. History increases from
+  666/7,446 to 4,521/11,301 fit rows. History critical positives 104 to
+  209, but positive prevalence 34.38% to 12.41%. Check for excess SKIP.
+  GPU performance and all progression gates remain to be verified.
+- User prioritizes false DROP/SKIP over false KEEP in RETRIEVE too.
+  Preserve historical positive prevalence. On the raw v1.2 history
+  EXPAND fit slice, skipping all gives 91.19% accuracy and .07480 regret
+  vs .10419 admitting all at 3:1, while missing all 49 critical paths.
+  Always inspect critical recall and positive mass separately.
+- Use the Git-tracked `utility/run_retrieve_v1_2_1_history.sh` and
+  `utility/run_retrieve_v1_2_1_resample.sh` with the same v1.2
+  `train.semantic.jsonl.gz`. See `utility/RETRIEVE_LIFECYCLE_DATA.md`.
+  Each epoch includes 1,632 history rows out of
+  4,080, with 561 positives (34.375%). Main keeps all 209 critical
+  history rows and rotates complete groups without within-epoch repeats.
+  Control repeats v1.1 history groups with matched operation and sign
+  counts. Critical counts and conversation mix can differ. Original
+  conv-47 unchanged. Both arms passed a synthetic-vector CPU epoch.
+  68 updates/epoch vs 189 previously at batch 60. Added positive mass
+  retention and 5:1/10:1 diagnostics. No new fixed cost ratio or GPU
+  result. Joint training remains paused.

@@ -1,5 +1,39 @@
 # RETRIEVE v1 配对数据
 
+## v1.2.1 历史样本配比实验
+
+训练代码通过 Git 同步。AutoDL 只需单独准备一份标注数据。使用本地
+`data/utility/retrieve_lifecycle/history_v1_2/release/train.semantic.jsonl.gz`，
+放到 AutoDL 仓库的 `data/utility/retrieve_lifecycle/history_v1_2/`。
+脚本也兼容保留 `release/` 子目录。两组都校验同一文件的 SHA256
+`3ee9bacc6d3503b27bb4438790b82e2d5b2bca2ef38c521cb26243771307b57a`。
+
+在 AutoDL 仓库根目录运行以下命令。
+
+```bash
+git pull --ff-only origin main
+PYTHON=/root/miniconda3/envs/mra/bin/python
+"$PYTHON" -m utility.train_retrieve_v1 --arm history --check-only
+"$PYTHON" -m utility.train_retrieve_v1 --arm resample --check-only
+SEED=7 bash utility/run_retrieve_v1_2_1_history.sh
+SEED=7 bash utility/run_retrieve_v1_2_1_resample.sh
+```
+
+两组仅训练 RETRIEVE，固定留出 conv-47 的 1,374 条原始候选。
+history 使用 11,301 条拟合池，每轮保留含正例的全部 409 个历史组，
+轮换 135 个全跳过历史组和 816 个无历史组，轮内不重复。
+resample 只用文件开头原 v1.1 的 8,820 条，其中 7,446 条拟合。
+它重复抽取已有历史组，匹配主实验的操作和组内正例数，使用相同的无历史组。
+两组的会话分布和关键正例数可能不同。
+
+每轮实际训练 4,080 条，历史占 40%，其中正效用 561/1,632。
+主实验每轮保留 209 条历史关键正例。默认 16 轮，每批 60 条，每轮 68 步。
+结果分别写入 `result/utility/retrieve_v1_2_1_history/` 和
+`result/utility/retrieve_v1_2_1_resample/`。检查 `history.jsonl` 的
+`training_mix`、`history_RETRIEVE_EXPAND` 和 `history_RETRIEVE_CONTENT`，
+重点看关键漏判、正效用保留率和 3、5、10 倍漏判代价。选轮规则仍沿用 v1.1，
+选中轮次不代表可以进入联合训练。
+
 ## v1.1 语义标注训练
 
 在 AutoDL 仓库根目录将 `train.semantic.jsonl.gz` 放在

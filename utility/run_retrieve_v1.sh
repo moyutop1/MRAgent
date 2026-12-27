@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from a clean checkout or the standalone upload directory.
+# Run from the Git checkout. Only the labeled data file is transferred separately.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
@@ -8,12 +8,22 @@ SEED=${SEED:-7}
 BATCH_SIZE=${BATCH_SIZE:-60}
 EMBED_BATCH_SIZE=${EMBED_BATCH_SIZE:-128}
 HOLDOUT=${HOLDOUT:-conv-47}
+ARM=${1:-baseline}
+case "$ARM" in
+  baseline) ROOT=result/utility/retrieve_v1_1 ;;
+  history|resample)
+    ROOT="result/utility/retrieve_v1_2_1_$ARM"
+    if [[ "$HOLDOUT" != conv-47 ]]; then
+      echo "v1.2.1 requires HOLDOUT=conv-47" >&2
+      exit 2
+    fi ;;
+  *) echo "Expected baseline, history or resample" >&2; exit 2 ;;
+esac
 if [[ "$HOLDOUT" == none && -z "${EPOCHS:-}" ]]; then
   echo "Set EPOCHS to the frozen epoch for the full-data refit" >&2
   exit 2
 fi
 EPOCHS=${EPOCHS:-16}
-ROOT=result/utility/retrieve_v1_1
 NAME="${HOLDOUT}_seed${SEED}"
 OUT="$ROOT/$NAME"
 mkdir -p "$ROOT"
@@ -31,7 +41,7 @@ if not (SNAPSHOT / "config.json").is_file():
 print("GPU", torch.cuda.get_device_name(0), "BGE", SNAPSHOT)
 PY
 "$PYTHON" -u -m utility.train_retrieve_v1 \
-  --seed "$SEED" --epochs "$EPOCHS" --holdout "$HOLDOUT" --output "$OUT" \
+  --arm "$ARM" --seed "$SEED" --epochs "$EPOCHS" --holdout "$HOLDOUT" --output "$OUT" \
   --batch-size "$BATCH_SIZE" --embed-batch-size "$EMBED_BATCH_SIZE" \
   --hidden-dim 384 --heads 6 --lr 0.0001 2>&1 | tee "$ROOT/$NAME.log"
 "$PYTHON" - "$OUT" "$ROOT/$NAME.log" <<'PY'

@@ -1,4 +1,4 @@
-"""Train the RETRIEVE-only v1.1 baseline or v1.2.1 history comparison on AutoDL."""
+"""Train a pinned RETRIEVE-only release on AutoDL."""
 from __future__ import annotations
 
 import argparse
@@ -32,6 +32,10 @@ SHA = "6f63db16417fb55676ae6eca406f4b5f9d34ce10fc22d9406aca9625fb0b77b2"
 OUT = ROOT / "result/utility/retrieve_v1_1"
 HISTORY_DATA = DATA.parent.parent / "history_v1_2/train.semantic.jsonl.gz"
 HISTORY_SHA = "3ee9bacc6d3503b27bb4438790b82e2d5b2bca2ef38c521cb26243771307b57a"
+REWRITE_DATA = DATA.parent.parent / "semantic_v1_3/train.semantic.jsonl.gz"
+REWRITE_SHA = "54b2fb770246bbad8e8a94a9f138e52b12ab969d27ea66f96c5514ecddca8ea4"
+RELEASES = {"baseline": (DATA, SHA), "history": (HISTORY_DATA, HISTORY_SHA),
+            "resample": (HISTORY_DATA, HISTORY_SHA), "rewrite": (REWRITE_DATA, REWRITE_SHA)}
 OPS = ("RETRIEVE_EXPAND", "RETRIEVE_CONTENT")
 ACTIONS = ("EXPAND", "SELECT")
 RELATIONS = ("direct", "partial", "bridge", "redundant", "off_target", "unsupported")
@@ -41,7 +45,7 @@ FEATURES = ("question_tag", "question_focus", "question_source", "source_focus",
 
 
 def load_release(path, arm="baseline"):
-    expected = SHA if arm == "baseline" else HISTORY_SHA
+    expected = RELEASES[arm][1]
     if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
         raise ValueError(f"Unexpected {arm} data at {path}, expected SHA256 {expected}")
     rows = read_jsonl(path)
@@ -76,7 +80,7 @@ def chunks(text):
         yield text
 
 
-def prepare(rows):
+def prepare(rows, *, rewrite_only=False):
     """Only inputs and the route determine features. Supervision is separate."""
     vocabulary = {}
 
@@ -91,7 +95,11 @@ def prepare(rows):
         op = OPS.index(row["operation"])
         x = row["inputs"]
         c = x["candidate"]
-        expected = {"cue", "tag"} if op == 0 else {"tag", "content", "source", "cues", "time"}
+        if rewrite_only and (set(x) != {"question", "candidate", "explored_paths", "visible_evidence"}
+                             or (op and x["explored_paths"])):
+            raise ValueError("Unexpected rewrite decision fields")
+        expected = ({"cue", "tag"} if op == 0 else
+                    {"content", "time"} if rewrite_only else {"tag", "content", "source", "cues", "time"})
         if set(c) != expected:
             raise ValueError(f"Unexpected candidate fields for {OPS[op]}")
         when = c.get("time")
@@ -114,10 +122,10 @@ def prepare(rows):
             rec[name + "_times"] = [tm for _, _, tm in values]
 
         query = ([(c["cue"], "CUE", now), (c["tag"], "TAG", now)] if op == 0
+                 else [(c["content"], "CONTENT", now)] if rewrite_only
                  else [(c["tag"], "TAG", now), (c["content"], "CONTENT", now)])
         fields("query", query)
-        # Question is available before the relation head. CONTENT also sees
-        # the corrected answer SOURCE in the final context branch.
+        # Only legacy CONTENT records carry the original utterance.
         fields("support", [(question, "SOURCE", [0.] * 6)])
         fields("context", [(question, "SOURCE", [0.] * 6)] +
                [(part, "SOURCE", now) for part in chunks(c.get("source", ""))])
@@ -125,6 +133,12 @@ def prepare(rows):
         rec["neighbor_features"] = [now] * len(rec["neighbor_indices"])
         state, item_ids = [], []
         for i, evidence in enumerate(x["visible_evidence"]):
+            if rewrite_only:
+                if not isinstance(evidence, dict) or set(evidence) != {"content", "time"}:
+                    raise ValueError("Expected a dated rewrite node")
+                state.append((evidence["content"], "CONTENT", temporal_features(evidence["time"], when)))
+                item_ids.append(i)
+                continue
             for part in chunks(evidence):
                 state.append((part, "CONTENT", temporal_features(part, when)))
                 item_ids.append(i)
@@ -156,8 +170,11 @@ def dataset(records, emb):
     # hidden descendants, sampling role, reference answer or gold relation.
     for r in records:
         q = emb[r["support_indices"][0]]
-        first, second = r["query_indices"]
-        tag, focus = (first, second) if r["operation"] else (second, first)
+        if r["operation"] and len(r["query_indices"]) == 1:
+            tag, focus = None, r["query_indices"][0]
+        else:
+            first, second = r["query_indices"]
+            tag, focus = (first, second) if r["operation"] else (second, first)
         cues = r["neighbor_indices"] if r["operation"] else [focus]
         visible = [i for i, role in zip(r["state_indices"], r["state_role_ids"])
                    if role == FIELD_ROLE_IDS["CONTENT"]]
@@ -169,9 +186,9 @@ def dataset(records, emb):
             return (emb[indices] @ vector).max().item() if indices else 0.
 
         r["structural_features"] = [
-            (q @ emb[tag]).item(), (q @ emb[focus]).item(), best(q, source),
+            (q @ emb[tag]).item() if tag is not None else 0., (q @ emb[focus]).item(), best(q, source),
             best(emb[focus], source), best(q, cues), best(emb[focus], visible),
-            best(emb[tag], explored), best(q, visible)]
+            best(emb[tag], explored) if tag is not None else 0., best(q, visible)]
     return IndexedLifecycleDataset(dict(
         schema_version=ENCODING_SCHEMA_VERSION, field_role_ids=FIELD_ROLE_IDS,
         state_encoding="field-separated-with-item-binding", embeddings=emb, records=records,
@@ -275,7 +292,8 @@ def fit(train, dev, args, device):
         total = 0.
         starts = mix = None
         if arm != "baseline":
-            starts, mix = epoch_groups(train.records, args.seed, epoch, control=arm == "resample")
+            starts, mix = epoch_groups(train.records, args.seed, epoch, control=arm == "resample",
+                                       rewrite=arm == "rewrite")
         seen = 0
         for raw in batches(train, args.batch_size, args.seed + epoch, starts=starts):
             b = move_batch(raw, device)
@@ -310,7 +328,7 @@ def fit(train, dev, args, device):
             torch.save(dict(model_state_dict=model.state_dict(), config=model.checkpoint_config(),
                             epoch=epoch, relations=RELATIONS, factors=FACTOR_NAMES,
                             operations=OPS, features=FEATURES, snapshot=str(SNAPSHOT),
-                            source_sha256=SHA if arm == "baseline" else HISTORY_SHA,
+                            source_sha256=RELEASES[arm][1],
                             arm=arm, holdout=args.holdout), temp)
             temp.replace(target)
         with (folder/"history.jsonl").open("a", encoding="utf8") as f:
@@ -321,7 +339,7 @@ def fit(train, dev, args, device):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--arm", choices=("baseline", "history", "resample"), default="baseline")
+    p.add_argument("--arm", choices=tuple(RELEASES), default="baseline")
     p.add_argument("--data", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--holdout", choices=(*CONVERSATIONS, "none"), default="conv-47")
@@ -336,10 +354,10 @@ def main():
     args = p.parse_args()
     balanced = args.arm != "baseline"
     if balanced and args.holdout != "conv-47":
-        p.error("v1.2.1 requires conv-47 as the internal holdout")
+        p.error("Balanced arms require conv-47 as the internal holdout")
     if args.data is None:
-        args.data = HISTORY_DATA if balanced else DATA
-        if balanced and not args.data.is_file():
+        args.data = RELEASES[args.arm][0]
+        if args.data == HISTORY_DATA and not args.data.is_file():
             local = HISTORY_DATA.parent / "release" / HISTORY_DATA.name
             if local.is_file():
                 args.data = local
@@ -352,19 +370,22 @@ def main():
         p.error("Invalid hyperparameters. Batch size must be a multiple of 3.")
     if args.output is None:
         root = OUT.parent / f"retrieve_v1_2_1_{args.arm}" if balanced else OUT
+        if args.arm == "rewrite":
+            root = OUT.parent / "retrieve_v1_3_rewrite"
         args.output = root / f"{args.holdout}_seed{args.seed}"
     rows = load_release(args.data, args.arm)
-    records, texts = prepare(rows)
+    records, texts = prepare(rows, rewrite_only=args.arm == "rewrite")
     training = [r for r in records if r["sample_id"] != args.holdout]
     validation = [r for r in records if r["sample_id"] == args.holdout]
-    summary = dict(data_sha256=HISTORY_SHA if balanced else SHA, snapshot=str(SNAPSHOT), unique_texts=len(texts),
+    summary = dict(data_sha256=RELEASES[args.arm][1], snapshot=str(SNAPSHOT), unique_texts=len(texts),
                    train=Counter(r["sample_id"] for r in training),
                    internal_validation=Counter(r["sample_id"] for r in validation),
                    options=vars(args) | {"output": str(args.output), "data": str(args.data)})
     if balanced:
         if len(training) != (7446 if args.arm == "resample" else 11301) or len(validation) != 1374:
             raise ValueError("Unexpected internal split")
-        _, mix = epoch_groups(training, args.seed, 1, control=args.arm == "resample")
+        _, mix = epoch_groups(training, args.seed, 1, control=args.arm == "resample",
+                              rewrite=args.arm == "rewrite")
         summary.update(arm=args.arm, epoch_1=mix, pool_groups=len(training)//3,
                        fit_pool=summary.pop("train"))
     print(json.dumps(summary), flush=True)

@@ -11,13 +11,16 @@ HOLDOUT=${HOLDOUT:-conv-47}
 ARM=${1:-baseline}
 case "$ARM" in
   baseline) ROOT=result/utility/retrieve_v1_1 ;;
-  history|resample)
+  history|resample|rewrite)
     ROOT="result/utility/retrieve_v1_2_1_$ARM"
+    if [[ "$ARM" == rewrite ]]; then
+      ROOT=result/utility/retrieve_v1_3_rewrite
+    fi
     if [[ "$HOLDOUT" != conv-47 ]]; then
-      echo "v1.2.1 requires HOLDOUT=conv-47" >&2
+      echo "Balanced arms require HOLDOUT=conv-47" >&2
       exit 2
     fi ;;
-  *) echo "Expected baseline, history or resample" >&2; exit 2 ;;
+  *) echo "Expected baseline, history, resample or rewrite" >&2; exit 2 ;;
 esac
 if [[ "$HOLDOUT" == none && -z "${EPOCHS:-}" ]]; then
   echo "Set EPOCHS to the frozen epoch for the full-data refit" >&2

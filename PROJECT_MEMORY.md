@@ -249,3 +249,19 @@ RETRIEVE joint training and end-to-end benefits remain unverified.
   68 updates/epoch vs 189 previously at batch 60. Added positive mass
   retention and 5:1/10:1 diagnostics. No new fixed cost ratio or GPU
   result. Joint training remains paused.
+- RETRIEVE v1.3 (2026-12-27): rejudged the v1.2 training file in
+  139 blind Codex batches using the archived graph for each trace.
+  CONTENT sees only question, dated rewrite node and visible dated
+  rewrites. EXPAND also sees explored paths and uses a Cue/Tag query.
+  Return nodes are judge-only. Do not infer missing sibling facts or
+  interpret this graph as a guarantee of future online rewrite output.
+  594 second opinions, 118 disagreements or large gaps inspected.
+  875 positive to SKIP and 436 SKIP to positive across 12,675 rows.
+  Local data and audit files in data/utility/retrieve_lifecycle/semantic_v1_3/.
+  See utility/RETRIEVE_LIFECYCLE_DATA.md for the pinned release and run command.
+  Same 11,301 fit and 1,374 internal conv-47 IDs. Internal labels changed,
+  formal validation and test untouched. Each epoch uses 1,488/3,720 history
+  rows with 511 positives including all 249 critical positives. Verified
+  16-epoch fit group coverage and a CPU smoke test with synthetic vectors.
+  No GPU quality result yet. All gates including history-state performance
+  must pass before joint training.

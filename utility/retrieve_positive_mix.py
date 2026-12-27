@@ -11,10 +11,23 @@ QUOTAS = {
     (0, True): (18, 87, 23, 6),
     (1, True): (117, 197, 75, 21),
 }
+# v1.3 uses only the five fit conversations. Retain every positive-bearing
+# history triple, with 40% history for each route and 511/1488 positive
+# history rows. The rotating windows cover every pool within 16 epochs.
+REWRITE_QUOTAS = {
+    (0, False): (4, 211, 70, 6),
+    (1, False): (24, 225, 179, 25),
+    (0, True): (27, 133, 26, 8),
+    (1, True): (77, 158, 57, 10),
+}
+REWRITE_COUNTS = (1240, 1488, 511, 249)
 FIT = {'conv-26', 'conv-30', 'conv-41', 'conv-43', 'conv-44'}
 
 
-def epoch_groups(records, seed, epoch, control=False):
+def epoch_groups(records, seed, epoch, control=False, *, rewrite=False):
+    if control and rewrite:
+        raise ValueError('Resampling is only defined for the v1.1 control')
+    plan = REWRITE_QUOTAS if rewrite else QUOTAS
     if epoch < 1 or len(records) % 3:
         raise ValueError('Expected full triples and one-based epoch')
     pools = defaultdict(list)
@@ -24,7 +37,7 @@ def epoch_groups(records, seed, epoch, control=False):
         first = group[0]
         key = (first['operation'], bool(first['state_indices']))
         gid = first['group_id']
-        if (gid in seen or key not in QUOTAS or first['sample_id'] not in FIT or
+        if (gid in seen or key not in plan or first['sample_id'] not in FIT or
                 any(r['sample_id'] != first['sample_id'] or r['group_id'] != gid or
                     (r['operation'], bool(r['state_indices'])) != key or
                     r['case_id'] != f'{gid}/{j}' for j, r in enumerate(group))):
@@ -32,7 +45,7 @@ def epoch_groups(records, seed, epoch, control=False):
         seen.add(gid)
         pools[key, sum(r['delta_target'] > 0 for r in group)].append(i)
     ids = []
-    for key, quotas in QUOTAS.items():
+    for key, quotas in plan.items():
         for positives, count in enumerate(quotas):
             pool = pools[key, positives]
             if not pool or (len(pool) < count and not (control and key[1])):
@@ -56,11 +69,12 @@ def epoch_groups(records, seed, epoch, control=False):
             metrics[title + ('_history' if h else '_initial')] = dict(
                 n=len(rows), positive=p, rate=p/len(rows), distinct_groups=len(set(selected)),
                 critical=sum(r['delta_target'] >= .30 for r in rows))
-    if (len(ids) != 1360 or metrics['all_history']['n'] != 1632 or
-            metrics['all_history']['positive'] != 561 or
-            (not control and metrics['all_history']['critical'] != 209)):
+    history = metrics['all_history']
+    expected = REWRITE_COUNTS if rewrite else (1360, 1632, 561, 209)
+    if ((len(ids), history['n'], history['positive']) != expected[:3] or
+            (not control and history['critical'] != expected[3])):
         raise ValueError('Unexpected exposure counts')
     digest = hashlib.sha256('\n'.join(records[i]['group_id'] for i in ids).encode()).hexdigest()
-    return ids, dict(fit_rows=3*len(ids), history_fraction=1632/(3*len(ids)),
+    return ids, dict(fit_rows=3*len(ids), history_fraction=history['n']/(3*len(ids)),
                      group_order_sha256=digest, exposures=metrics,
                      by_conversation=Counter(records[i]['sample_id'] for i in ids))

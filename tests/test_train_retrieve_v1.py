@@ -36,6 +36,37 @@ def examples():
 
 
 class RetrieveTrainingTest(unittest.TestCase):
+    def test_rewrite_visibility(self):
+        rows = examples()
+        for row in rows:
+            x = row["inputs"]
+            x["visible_evidence"] = [dict(content="Read last week", time="2022-12-31")]
+            if row["operation"] == OPS[1]:
+                x["candidate"] = {k: x["candidate"][k] for k in ("content", "time")}
+                x["explored_paths"] = []
+        records, texts = prepare(rows, rewrite_only=True)
+        self.assertNotIn("Ada: I read it.", texts)
+        self.assertNotIn("library", texts)
+        self.assertNotIn("secret judge reason", texts)
+        self.assertEqual(len(records[0]["query_indices"]), 2)
+        self.assertEqual(len(records[-1]["query_indices"]), 1)
+        self.assertEqual(records[-1]["state_item_ids"], [0])
+        self.assertNotEqual(records[-1]["state_times"][0], records[-1]["query_times"][0])
+        data = dataset(records, torch.nn.functional.normalize(torch.randn(len(texts), 12)))
+        self.assertTrue(all(records[-1]["structural_features"][i] == 0 for i in (0, 2, 3, 4, 6)))
+        model = LifecycleUtilityModel(input_dim=data.input_dim, hidden_dim=12, num_heads=3,
+                                      comparison="field", structural_dim=8, relation_state_count=6)
+        for size in (3, 6):
+            self.assertEqual(evaluate(model, data, size, "cpu")[0]["history"]["n"], 6)
+        for field, value in (("visible_evidence", ["raw utterance"]),
+                             ("visible_evidence", [dict(content="node", time="2022-12-31", source="raw")]),
+                             ("explored_paths", [["Ada", "shelf"]]),
+                             ("candidate", dict(rows[-1]["inputs"]["candidate"], source="raw"))):
+            invalid = copy.deepcopy(rows)
+            invalid[-1]["inputs"][field] = value
+            with self.assertRaises(ValueError):
+                prepare(invalid, rewrite_only=True)
+
     def test_inputs_and_groups(self):
         rows = examples()
         records, texts = prepare(rows)
@@ -105,6 +136,28 @@ class RetrieveTrainingTest(unittest.TestCase):
             r["sample_id"] = "conv-47"
         with self.assertRaisesRegex(ValueError, "Bad fit group"):
             epoch_groups(records, 7, 1)
+
+        # v1.3 has its own frozen fit pools following the node-level review.
+        records.clear()
+        add(0, False, (55, 618, 179, 20))
+        add(1, False, (160, 832, 382, 52))
+        add(0, True, (388, 133, 26, 8))
+        add(1, True, (689, 158, 57, 10))
+        positives = [i for i, r in enumerate(records) if r["state_indices"] and r["delta_target"] > 0]
+        for i in positives[:249]:
+            records[i]["delta_target"] = .3
+        covered = set()
+        for epoch in range(1, 17):
+            ids, mix = epoch_groups(records, 7, epoch, rewrite=True)
+            self.assertEqual(len(set(ids)), 1240)
+            self.assertTrue({i // 3 * 3 for i in positives}.issubset(ids))
+            self.assertEqual(mix["history_fraction"], .4)
+            self.assertEqual(mix["exposures"]["all_history"]["positive"], 511)
+            self.assertEqual(mix["exposures"]["all_initial"]["positive"], 1027)
+            covered.update(ids)
+        self.assertEqual(covered, set(range(0, 11301, 3)))
+        with self.assertRaises(ValueError):
+            epoch_groups(records, 7, 1, control=True, rewrite=True)
 
     def test_training_roundtrip(self):
         records, texts = prepare(examples())

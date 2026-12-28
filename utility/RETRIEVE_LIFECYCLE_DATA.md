@@ -1,5 +1,60 @@
 # RETRIEVE v1 配对数据
 
+## v1.4 真实历史对照实验
+
+沿用 v1.3 的模型结构、输入、训练文件、三元组采样、动作阈值和内部留出。
+三个实验只增加下表中的训练监督。v1.3 原标签中复核有争议的记录仍在
+原始三元组中。复核结果单独保存，不自动用复判分数覆盖历史版本。
+
+| 实验 | 额外监督 |
+|---|---|
+| A | 已核实的有历史关键正例，增加权重 0.05 的平均 `relu(0.02 - predicted_delta)` |
+| B | 同一问题、操作、候选在两个真实时点的效用差，增加权重 0.10、beta 0.1 的 Smooth L1 |
+| C | 同时使用 A 与 B |
+
+将本地 `data/utility/retrieve_lifecycle/review_v1_4/reviewed_pairs_v14.json`
+单独传到 AutoDL 的 `data/utility/retrieve_lifecycle/semantic_v1_3/`，与下节
+的 `train.semantic.jsonl.gz` 放在一起。只需额外传这个索引。训练入口校验两份
+文件的 SHA256、训练分区、候选一致性、时序和标签。先在仓库根目录执行
+
+```bash
+git pull --ff-only origin main
+PYTHON=/root/miniconda3/envs/mra/bin/python
+"$PYTHON" -m utility.train_retrieve_v1 --arm rewrite --v14 C --check-only
+for arm in A B C; do
+  SEED=7 bash utility/run_retrieve_v1.sh "$arm" || break
+done
+```
+
+结果分别保存到 `result/utility/retrieve_v1_4_{A,B,C}/`。对照为同 seed 的
+v1.3 rewrite。A 的边距只进入训练损失。所有实验的放行规则仍是 delta > 0。
+B/C 按操作分别将正转正、正转跳过的配对曝光调为 1:1，多数组逐轮轮换。
+每对两个端点额外前向计算一次，只计算差分损失，不拼入三元组，也不增加
+优化步数。每轮日志中的 fit_rows 只统计原有三元组，另报 pair_counts、
+pair_distinct_groups、pair_exposures 和 margin_targets。配对按两端之差监督，
+没有人为设定分差或强迫动作翻转。
+
+本次索引中有 43 个边距样本、71 对真实决策。EXPAND 的正转正与正转
+跳过分别有 7 和 15 对，每轮各取 7 对。CONTENT 分别有 5 和 44 对，每轮
+各取 5 对。因此 B/C 每轮合计增加 24 对、48 条端点曝光。16 轮覆盖所有配对。
+正转正只有 12 对，来自 conv-30/43。正转跳过还包括 conv-44。小样本对照
+不能用于推断其他会话的效果。conv-26/41 的归档图与指定 baseline 存在版本
+差异，两者都没有进入新增配对。v1.3 的原始三元组仍包含这两个会话。
+
+新增监督仅使用五个拟合会话中经过核验的记录。检查真实轨迹的初始决策与
+后续轮次决策、轮前可见节点和已探索路径，要求候选在两次都实际出现。
+逐节点核对 `data/locomo/MRAgent_baseline` 的文本、来源、标签、时间及
+关键词与原发言人组成的路径，核对 LoCoMo 原文与改写。排除历史有歧义、
+原文不匹配或复判存在明显分歧的记录。没有以删除、插入、拼接或调换节点
+的方式制造历史。轨迹使用 v1.3 的可见改写投影，原话只用于离线核实。
+
+新实验选轮时，先检查 EXPAND 与 CONTENT 各自有、无历史的四个切片。
+每个切片的关键召回、正效用保留率均至少 0.95，且 3:1 损失低于全部放行，
+才记为 `slice_checks_pass=true`。同一档内按两操作平均 3:1 损失、整体
+MAE 选择。若全程未通过，保存的最优轮只供诊断。比较时同时按原选轮规则
+回看 history.jsonl，分开报告训练变化和选轮变化。四切片检查不替代关系、
+校准、跨种子及跨会话评估。暂不进入联合训练。
+
 ## v1.3 按改写节点重新标注
 
 通过 Git 同步训练代码。单独将本地

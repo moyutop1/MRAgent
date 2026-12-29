@@ -18,6 +18,7 @@ from torch.utils.data import DataLoader
 from utility.audit_retrieve_recall import SNAPSHOT
 from utility import retrieve_history_pairs as hp
 from utility import retrieve_v15 as v15
+from utility import retrieve_v17 as v17
 from utility.retrieve_positive_mix import epoch_groups
 from utility.run_write_v9 import ROOT
 from utility.write_lifecycle_data import FACTOR_NAMES, read_jsonl
@@ -82,7 +83,7 @@ def chunks(text):
         yield text
 
 
-def prepare(rows, *, rewrite_only=False):
+def prepare(rows, *, rewrite_only=False, content_paths=False):
     """Only inputs and the route determine features. Supervision is separate."""
     vocabulary = {}
 
@@ -98,7 +99,7 @@ def prepare(rows, *, rewrite_only=False):
         x = row["inputs"]
         c = x["candidate"]
         if rewrite_only and (set(x) != {"question", "candidate", "explored_paths", "visible_evidence"}
-                             or (op and x["explored_paths"])):
+                             or (op and x["explored_paths"] and not content_paths)):
             raise ValueError("Unexpected rewrite decision fields")
         expected = ({"cue", "tag"} if op == 0 else
                     {"content", "time"} if rewrite_only else {"tag", "content", "source", "cues", "time"})
@@ -256,7 +257,7 @@ def metrics(rows):
 
 
 @torch.no_grad()
-def evaluate(model, data, batch_size, device, *, use_v15=False):
+def evaluate(model, data, batch_size, device, *, use_v15=False, use_v17=False):
     model.eval()
     rows = []
     for raw in batches(data, batch_size):
@@ -264,6 +265,9 @@ def evaluate(model, data, batch_size, device, *, use_v15=False):
         delta = out["delta_utility"].tolist()
         relation = out["relation_logits"].argmax(1).tolist()
         factors = out["factor_scores"].tolist()
+        if use_v17:
+            probs = out["relation_logits"].softmax(dim=-1).tolist()
+            targets = raw["factor_targets"].tolist()
         for i, value in enumerate(delta):
             op = raw["operation"][i].item()
             if not math.isfinite(value):
@@ -274,6 +278,9 @@ def evaluate(model, data, batch_size, device, *, use_v15=False):
                              gold_relation=RELATIONS[raw["relation_state_target"][i].item()],
                              relation=RELATIONS[relation[i]], factors=dict(zip(FACTOR_NAMES, factors[i])),
                              has_history=not raw["state_item_mask"][i].all().item()))
+            if use_v17:
+                rows[-1].update(relation_probabilities=dict(zip(RELATIONS, probs[i])),
+                                gold_factors=dict(zip(FACTOR_NAMES, targets[i])))
     slices = defaultdict(list)
     for r in rows:
         slices[r["operation"]].append(r)
@@ -282,9 +289,11 @@ def evaluate(model, data, batch_size, device, *, use_v15=False):
         slices[state + "_" + r["operation"]].append(r)
     groups = {"overall": rows, **slices}
     stats = {key: metrics(group) for key, group in groups.items()}
-    if use_v15:
+    if use_v15 or use_v17:
         for key, group in groups.items():
             stats[key].update(v15.diagnostics(group, RELATIONS))
+            if use_v17:
+                stats[key].update(v17.diagnostics(group))
     return stats, rows
 
 
@@ -294,17 +303,21 @@ def dump(path, obj):
 
 def fit(train, dev, args, device, *, review=None):
     torch.manual_seed(args.seed)
+    head_arm = getattr(args, "v17", None)
     config = dict(input_dim=train.input_dim, hidden_dim=args.hidden_dim, num_heads=args.heads,
                   comparison="field", structural_dim=len(FEATURES),
-                  relation_state_count=len(RELATIONS), cue_relation_state_count=None)
+                  relation_state_count=len(RELATIONS), cue_relation_state_count=None,
+                  utility_inputs=v17.HEADS[head_arm] if head_arm else "latent_factors")
     model = LifecycleUtilityModel(**config).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=.01)
     folder = args.output
     arm = getattr(args, "arm", "baseline")
     variant = getattr(args, "v14", None)
     use_v15 = getattr(args, "v15", False)
+    replay = bool(use_v15 or head_arm)
+    use_margin = replay or variant in ("A", "C")
     selections = []
-    if variant or use_v15:
+    if variant or replay:
         critical, pools = review
     best = None
     for epoch in range(1, args.epochs + 1):
@@ -331,7 +344,7 @@ def fit(train, dev, args, device, *, review=None):
             opt.zero_grad(set_to_none=True)
             pred = forward_batch(model, b)
             loss = objective(pred, b, use_v15=use_v15)
-            if use_v15 or variant in ("A", "C"):
+            if use_margin:
                 mask = [case in critical for case in raw["case_id"]]
                 margin_count += sum(mask)
                 if any(mask):
@@ -353,22 +366,27 @@ def fit(train, dev, args, device, *, review=None):
         report = dict(epoch=epoch, train_loss=total/seen)
         if mix:
             report["training_mix"] = mix
-        if variant or use_v15:
+        if variant or replay:
             if variant:
                 report["v14"] = variant
             mix["margin_targets"] = margin_count
-            if (use_v15 or variant in ("A", "C")) and margin_count != len(critical):
+            if use_margin and margin_count != len(critical):
                 raise ValueError("Reviewed history positives missing from epoch")
         metadata = {}
         if dev is not None:
-            stats, predictions = evaluate(model, dev, args.batch_size, device, use_v15=use_v15)
+            stats, predictions = evaluate(model, dev, args.batch_size, device,
+                                          use_v15=use_v15, use_v17=bool(head_arm))
             report["internal_validation"] = stats
             key = (sum(stats[op]["regret_3_to_1"] for op in OPS)/2, stats["overall"]["mae"])
-            if use_v15:
+            if replay:
                 decision = v15.selection(stats, OPS, selections)
                 selections.append(decision)
                 key = decision["key"]
-                metadata.update(v15=True, selection=decision, slice_checks_pass=decision["passed"])
+                metadata.update(selection=decision, slice_checks_pass=decision["passed"])
+                if head_arm:
+                    metadata.update(v17=head_arm, history_sha256=HISTORY_SHA)
+                else:
+                    metadata.update(v15=True)
                 report.update(metadata)
                 # All epochs can be replayed under either selector without another GPU run.
                 with (folder/"epoch_predictions.jsonl").open("a", encoding="utf8") as f:
@@ -410,6 +428,7 @@ def main():
     versions = p.add_mutually_exclusive_group()
     versions.add_argument("--v14", choices=("A", "B", "C"), help="Reviewed rewrite-only ablation")
     versions.add_argument("--v15", action="store_true", help="v1.4-A plus relation, ranking and EXPAND losses")
+    versions.add_argument("--v17", choices=tuple(v17.HEADS), help="Utility inputs with pre-round path evidence")
     p.add_argument("--data", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--holdout", choices=(*CONVERSATIONS, "none"), default="conv-47")
@@ -422,8 +441,9 @@ def main():
     p.add_argument("--heads", type=int, default=6)
     p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
     args = p.parse_args()
-    if (args.v14 or args.v15) and args.arm != "rewrite":
-        p.error("--v14 and --v15 require --arm rewrite")
+    reviewed = bool(args.v14 or args.v15 or args.v17)
+    if reviewed and args.arm != "rewrite":
+        p.error("--v14, --v15 and --v17 require --arm rewrite")
     balanced = args.arm != "baseline"
     if balanced and args.holdout != "conv-47":
         p.error("Balanced arms require conv-47 as the internal holdout")
@@ -448,13 +468,22 @@ def main():
             root = OUT.parent / f"retrieve_v1_4_{args.v14}"
         if args.v15:
             root = OUT.parent / "retrieve_v1_5"
+        if args.v17:
+            root = OUT.parent / "retrieve_v1_7" / args.v17
         args.output = root / f"{args.holdout}_seed{args.seed}"
     rows = load_release(args.data, args.arm)
     review = None
-    if args.v14 or args.v15:
+    if reviewed:
         review = hp.load_index(args.data.with_name("reviewed_pairs_v14.json"),
                                rows, REWRITE_SHA)
-    records, texts = prepare(rows, rewrite_only=args.arm == "rewrite")
+    if args.v17:
+        history_path = HISTORY_DATA
+        if not history_path.is_file():
+            history_path = HISTORY_DATA.parent / "release" / HISTORY_DATA.name
+        restored = v17.restore_content_paths(rows, load_release(history_path, "history"))
+        if restored != {"fit": 2259, "internal": 75}:
+            raise ValueError(f"Unexpected CONTENT history coverage: {restored}")
+    records, texts = prepare(rows, rewrite_only=args.arm == "rewrite", content_paths=bool(args.v17))
     training = [r for r in records if r["sample_id"] != args.holdout]
     validation = [r for r in records if r["sample_id"] == args.holdout]
     summary = dict(data_sha256=RELEASES[args.arm][1], snapshot=str(SNAPSHOT), unique_texts=len(texts),
@@ -468,15 +497,19 @@ def main():
                               rewrite=args.arm == "rewrite")
         summary.update(arm=args.arm, epoch_1=mix, pool_groups=len(training)//3,
                        fit_pool=summary.pop("train"))
-    if args.v14 or args.v15:
+    if reviewed:
         critical, pools = review
         summary["review"] = dict(index_sha256=hp.INDEX_SHA,
                                  critical_pool=len(critical), margin=hp.MARGIN,
-                                 margin_weight=hp.MARGIN_WEIGHT if args.v15 or args.v14 in ("A", "C") else 0.,
+                                 margin_weight=hp.MARGIN_WEIGHT if args.v14 != "B" else 0.,
                                  pair_weight=hp.PAIR_WEIGHT if args.v14 in ("B", "C") else 0.,
-                                 pair_plan={} if args.v15 else hp.pair_epoch(pools, args.seed, 1)[1])
+                                 pair_plan=hp.pair_epoch(pools, args.seed, 1)[1] if args.v14 else {})
     if args.v15:
         summary["v15"] = v15.config()
+    if args.v17:
+        summary["v17"] = dict(arm=args.v17, utility_inputs=v17.HEADS[args.v17],
+                              loss="v1.4-A", selection="v1.5", content_paths=restored,
+                              history_sha256=HISTORY_SHA, history_path=str(history_path))
     print(json.dumps(summary), flush=True)
     if args.check_only:
         return

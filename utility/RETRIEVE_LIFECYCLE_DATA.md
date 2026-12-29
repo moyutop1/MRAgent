@@ -1,5 +1,50 @@
 # RETRIEVE v1 配对数据
 
+## v1.7 效用头消融与路径证据
+
+在 AutoDL 仓库根目录运行。以下命令依次完成数据核验、A/B/C 三组
+RETRIEVE-only 训练和汇总。每组独立初始化，默认 seed 7、16 轮、
+batch 60、hidden 384、6 个注意力头、学习率 0.0001。
+
+```bash
+git pull --ff-only origin main &&
+/root/miniconda3/envs/mra/bin/python -m utility.run_retrieve_v17 --check-only &&
+/root/miniconda3/envs/mra/bin/python -m utility.run_retrieve_v17 --seed 7 --epochs 16
+```
+
+需要原 AutoDL BGE 快照以及 `data/utility/retrieve_lifecycle/` 下的三个本地文件。
+
+- `semantic_v1_3/train.semantic.jsonl.gz` 提供候选、问题、已有证据及监督。
+- `semantic_v1_3/reviewed_pairs_v14.json` 提供 43 条已复核训练边距目标。
+- `history_v1_2/train.semantic.jsonl.gz` 也可放在 `history_v1_2/release/`。
+  只从旧版恢复决策前已经探索的 Cue–Tag 对。校验文件哈希、候选身份、
+  问题、轮次、事件序号和对应的 CONTENT 文本。缺失时不能用空路径代替。
+
+EXPAND 保留原有路径，CONTENT 在 2,259 条拟合候选和 75 条内部留出候选上
+补回历史路径。这些候选原本均已有可见 Content。每个 Cue–Tag 绑定为一项，
+已探索路径只说明曾经探索，不代表已经选中其内容。沿用 v1.3 标签，
+未针对补充后的状态重新判分。主比较限于本次同输入的三个实验组。
+conv-47 仅用于内部选轮，正式验证和测试不参与。
+
+| 组 | 进入最后一个线性层的特征 | 默认维数 |
+|---|---|---:|
+| A | 融合隐藏表示、预测七因子 | 391 |
+| B | 融合隐藏表示、预测七因子、六类预测关系概率 | 397 |
+| C | 预测七因子、六类预测关系概率 | 13 |
+
+三组使用同一套 v1.4-A 损失和 v1.5 选轮方式。关系概率来自模型 softmax，
+不使用真实标签作为输入。动作始终按 delta > 0 决定。没有通过四项检查时，
+保存的模型仅用于诊断。启动器拒绝覆盖旧运行，可用 `--output-root` 指定新目录。
+
+下载 `result/utility/retrieve_v1_7/conv-47_seed7.results.zip`。先看
+`epoch_comparison.csv` 中 selected=True 的四个分项，特别是
+`history_RETRIEVE_EXPAND` 的 admitted、false_admit、critical_missed、
+positive_retention 和 regret_3_to_1。passed_slices=4 表示四项均通过。
+再看各组目录的 validation_metrics.json、validation_predictions.jsonl 和
+epoch_predictions.jsonl，检查预测关系概率、七因子误差、动作与关系方向分歧。
+history.jsonl 记录逐轮采样与选轮，run.json 和 train.log 用于核对配置。
+权重保留在 AutoDL 的 `conv-47_seed7/{A,B,C}/model.best_internal.pt`。
+
 ## v1.5 关系监督、同状态排序与路径误放
 
 在 AutoDL 仓库根目录运行一组 RETRIEVE-only 实验。沿用 v1.4-A 的

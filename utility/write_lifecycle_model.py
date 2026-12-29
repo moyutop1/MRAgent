@@ -107,6 +107,7 @@ class LifecycleUtilityModel(nn.Module):
         relation_state_count: int = 9,
         cue_relation_state_count: int | None = 4,
         comparison: str = "none",
+        utility_inputs: str = "latent_factors",
     ):
         super().__init__()
         if hidden_dim % num_heads:
@@ -169,6 +170,22 @@ class LifecycleUtilityModel(nn.Module):
         self.comparison = comparison
         if comparison != "none":
             self.field_comparison = FieldComparison(input_dim - 10, hidden_dim)
+        self.utility_inputs = utility_inputs
+        if utility_inputs not in ("latent_factors", "latent_factors_relations", "factors_relations"):
+            raise ValueError("Unknown utility inputs")
+        if utility_inputs != "latent_factors":
+            if cue_relation_state_count is not None:
+                raise ValueError("Explicit relation fusion requires a shared relation vocabulary")
+            # Initialize the common backbone and auxiliary heads identically in all arms.
+            # Keep the old utility weights for the shared columns of B.
+            include_latent = utility_inputs == "latent_factors_relations"
+            width = (hidden_dim if include_latent else 0) + factor_count + relation_state_count
+            with torch.random.fork_rng(devices=[]), torch.no_grad():
+                head = nn.Linear(width, 1)
+                if include_latent:
+                    head.weight[:, :-relation_state_count].copy_(self.utility_head.weight)
+                    head.bias.copy_(self.utility_head.bias)
+            self.utility_head = head
 
     def _project(self, value: torch.Tensor) -> torch.Tensor:
         return F.layer_norm(
@@ -306,9 +323,13 @@ class LifecycleUtilityModel(nn.Module):
             (semantic_latent, relation_latent), dim=1
         ))
         factor_scores = torch.sigmoid(self.factor_head(latent))
-        utility_logit = self.utility_head(
-            torch.cat((latent, factor_scores), dim=1)
-        ).squeeze(-1)
+        inputs = [factor_scores]
+        if self.utility_inputs != "factors_relations":
+            inputs.insert(0, latent)
+        if self.utility_inputs != "latent_factors":
+            # Predicted probabilities only. Utility gradients reach the relation head.
+            inputs.append(relation_logits.softmax(dim=-1))
+        utility_logit = self.utility_head(torch.cat(inputs, dim=1)).squeeze(-1)
         delta_utility = torch.tanh(utility_logit)
         return factor_scores, utility_logit, delta_utility, relation_logits
 
@@ -400,4 +421,5 @@ class LifecycleUtilityModel(nn.Module):
             "relation_state_count": self.relation_state_count,
             "cue_relation_state_count": self.cue_relation_state_count,
             "comparison": self.comparison,
+            "utility_inputs": self.utility_inputs,
         }

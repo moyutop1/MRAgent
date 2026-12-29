@@ -1,5 +1,44 @@
 # RETRIEVE v1 配对数据
 
+## v1.5 关系监督、同状态排序与路径误放
+
+在 AutoDL 仓库根目录运行一组 RETRIEVE-only 实验。沿用 v1.4-A 的
+训练数据和索引，均放在 `data/utility/retrieve_lifecycle/semantic_v1_3/`
+下，文件名为 `train.semantic.jsonl.gz` 和 `reviewed_pairs_v14.json`。
+使用相同的本地 BGE 快照，重新初始化模型。conv-47 仍只用于内部选轮。
+
+```bash
+git pull --ff-only origin main &&
+/root/miniconda3/envs/mra/bin/python -m utility.train_retrieve_v1 --arm rewrite --v15 --check-only &&
+SEED=7 EPOCHS=16 bash utility/run_retrieve_v1.sh v15
+```
+
+下载 `result/utility/retrieve_v1_5/conv-47_seed7.results.zip` 即可。
+包内含日志、run.json、history.jsonl、validation_metrics.json、
+validation_predictions.jsonl 和 epoch_predictions.jsonl。最后一个文件
+每行记录轮次及一条内部验证预测，便于重放选轮和相同放行数量下的排序。
+模型权重留在 AutoDL。已存在同名运行目录时启动脚本会停止。
+
+保留 A 组 43 条已核实历史关键正例的 0.02 边距、0.05 权重和原三元组。
+不启用 B/C 的跨历史差分，不改变标签、网络结构、输入或 delta > 0 放行规则。
+以下系数是首轮实验设置。
+
+1. 辅助关系交叉熵中 partial、bridge 类权重分别为 1.5、2，其他类为 1。
+2. 每个同问题、同操作、同状态三元组内，枚举所有标注正例与非正例的组合。
+   令 g 为预测正例效用减预测负例效用，增加权重 0.15 的
+   `softplus(-4g)/4`，对批内有效配对取平均。全正或全负组不产生排序项。
+3. 每个含非正例的 EXPAND 组只取预测效用最高的非正例。对预测值的正部
+   施加目标为零、beta 为 0.1 的 Smooth L1，按这些组平均，权重 0.05。
+4. 优先选择通过 v1.4 四切片检查的轮次，再优先连续通过的轮数，最多计三轮。
+   各轮取四切片关键召回与正效用保留率中的最低值，上限 0.95。按本轮值
+   占 75%、最近至多三轮中的最低值占 25% 排序，越高越好。平局时依次
+   最小化四切片中相对全部放行的最大 3:1 损失差、两操作平均 3:1 损失、
+   整体 MAE，完全相同保留较早轮次。没有通过轮次时，仅保存诊断参考。
+
+history.jsonl 同时记录新旧选轮排序值、关系分类计数及召回、负例误放率和
+组内正负排序准确率（平分计半）。本次单组训练用于评估合并效果。可在相同
+预测上单独比较两种选轮规则。正式验证、测试及 WRITE 联合训练仍未启动。
+
 ## v1.4 真实历史对照实验
 
 沿用 v1.3 的模型结构、输入、训练文件、三元组采样、动作阈值和内部留出。

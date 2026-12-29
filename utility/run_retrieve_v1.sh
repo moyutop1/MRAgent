@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the Git checkout. Only the labeled data file is transferred separately.
+# Run from the Git checkout. v1.4 and v1.5 also use the local review index.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
@@ -11,12 +11,17 @@ HOLDOUT=${HOLDOUT:-conv-47}
 ARM=${1:-baseline}
 EXTRA=()
 case "$ARM" in
-  A|B|C)
-    ROOT="result/utility/retrieve_v1_4_$ARM"
-    EXTRA=(--v14 "$ARM")
+  A|B|C|v15)
+    if [[ "$ARM" == v15 ]]; then
+      ROOT=result/utility/retrieve_v1_5
+      EXTRA=(--v15)
+    else
+      ROOT="result/utility/retrieve_v1_4_$ARM"
+      EXTRA=(--v14 "$ARM")
+    fi
     ARM=rewrite
     if [[ "$HOLDOUT" != conv-47 ]]; then
-      echo "v1.4 requires HOLDOUT=conv-47" >&2
+      echo "v1.4/v1.5 require HOLDOUT=conv-47" >&2
       exit 2
     fi ;;
   baseline) ROOT=result/utility/retrieve_v1_1 ;;
@@ -29,7 +34,7 @@ case "$ARM" in
       echo "Balanced arms require HOLDOUT=conv-47" >&2
       exit 2
     fi ;;
-  *) echo "Expected baseline, history, resample, rewrite, A, B or C" >&2; exit 2 ;;
+  *) echo "Expected baseline, history, resample, rewrite, A, B, C or v15" >&2; exit 2 ;;
 esac
 if [[ "$HOLDOUT" == none && -z "${EPOCHS:-}" ]]; then
   echo "Set EPOCHS to the frozen epoch for the full-data refit" >&2
@@ -65,7 +70,11 @@ with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
     for f in [log, *sorted(out.glob("*.json*"))]:
         z.write(f, f.name)
 if (out/"validation_metrics.json").exists():
-    print("Best internal epoch", json.loads((out/"validation_metrics.json").read_text())["epoch"])
+    metrics = json.loads((out/"validation_metrics.json").read_text())
+    print("Best internal epoch", metrics["epoch"])
+    if metrics.get("v15"):
+        print("Four slices passed", metrics["slice_checks_pass"],
+              "consecutive passes (up to 3)", metrics["selection"]["consecutive_passes"])
 print("Download", archive)
 print("Keep checkpoint on AutoDL in", out)
 PY

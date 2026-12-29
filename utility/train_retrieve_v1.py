@@ -17,6 +17,7 @@ from torch.utils.data import DataLoader
 
 from utility.audit_retrieve_recall import SNAPSHOT
 from utility import retrieve_history_pairs as hp
+from utility import retrieve_v15 as v15
 from utility.retrieve_positive_mix import epoch_groups
 from utility.run_write_v9 import ROOT
 from utility.write_lifecycle_data import FACTOR_NAMES, read_jsonl
@@ -212,16 +213,24 @@ def batches(data, batch_size, seed=None, *, starts=None):
     return DataLoader(data, batch_sampler=blocks, collate_fn=collate_lifecycle)
 
 
-def objective(pred, b):
+def objective(pred, b, *, use_v15=False):
     # Continuous pair gaps also handle all-negative and multi-positive groups.
     delta, gold = pred["delta_utility"], b["delta_target"]
     err = (delta - gold).reshape(-1, 3)
     gaps = err[:, :, None] - err[:, None, :]
-    return (F.smooth_l1_loss(delta, gold, beta=.1)
+    weights = None
+    if use_v15:
+        weights = delta.new_tensor([v15.RELATION_WEIGHTS.get(k, 1.) for k in RELATIONS])
+    loss = (F.smooth_l1_loss(delta, gold, beta=.1)
             + .15 * F.binary_cross_entropy_with_logits(4 * pred["utility_logit"], b["label"])
             + .2 * F.mse_loss(pred["factor_scores"], b["factor_targets"])
-            + .1 * F.cross_entropy(pred["relation_logits"], b["relation_state_target"])
+            + .1 * F.cross_entropy(pred["relation_logits"], b["relation_state_target"], weight=weights)
             + .25 * F.smooth_l1_loss(gaps, torch.zeros_like(gaps), beta=.1))
+    if use_v15:
+        expand = b["operation"] == OPS.index("RETRIEVE_EXPAND")
+        loss = (loss + v15.RANK_WEIGHT * v15.ordering_loss(delta, gold)
+                + v15.EXPAND_WEIGHT * v15.expand_loss(delta, gold, expand))
+    return loss
 
 
 def metrics(rows):
@@ -247,7 +256,7 @@ def metrics(rows):
 
 
 @torch.no_grad()
-def evaluate(model, data, batch_size, device):
+def evaluate(model, data, batch_size, device, *, use_v15=False):
     model.eval()
     rows = []
     for raw in batches(data, batch_size):
@@ -271,7 +280,12 @@ def evaluate(model, data, batch_size, device):
         state = "history" if r["has_history"] else "initial"
         slices[state].append(r)
         slices[state + "_" + r["operation"]].append(r)
-    return {"overall": metrics(rows), **{k:metrics(v) for k,v in slices.items()}}, rows
+    groups = {"overall": rows, **slices}
+    stats = {key: metrics(group) for key, group in groups.items()}
+    if use_v15:
+        for key, group in groups.items():
+            stats[key].update(v15.diagnostics(group, RELATIONS))
+    return stats, rows
 
 
 def dump(path, obj):
@@ -288,7 +302,9 @@ def fit(train, dev, args, device, *, review=None):
     folder = args.output
     arm = getattr(args, "arm", "baseline")
     variant = getattr(args, "v14", None)
-    if variant:
+    use_v15 = getattr(args, "v15", False)
+    selections = []
+    if variant or use_v15:
         critical, pools = review
     best = None
     for epoch in range(1, args.epochs + 1):
@@ -314,8 +330,8 @@ def fit(train, dev, args, device, *, review=None):
             b = move_batch(raw, device)
             opt.zero_grad(set_to_none=True)
             pred = forward_batch(model, b)
-            loss = objective(pred, b)
-            if variant in ("A", "C"):
+            loss = objective(pred, b, use_v15=use_v15)
+            if use_v15 or variant in ("A", "C"):
                 mask = [case in critical for case in raw["case_id"]]
                 margin_count += sum(mask)
                 if any(mask):
@@ -337,24 +353,35 @@ def fit(train, dev, args, device, *, review=None):
         report = dict(epoch=epoch, train_loss=total/seen)
         if mix:
             report["training_mix"] = mix
-        if variant:
-            report["v14"] = variant
+        if variant or use_v15:
+            if variant:
+                report["v14"] = variant
             mix["margin_targets"] = margin_count
-            if variant in ("A", "C") and margin_count != len(critical):
+            if (use_v15 or variant in ("A", "C")) and margin_count != len(critical):
                 raise ValueError("Reviewed history positives missing from epoch")
+        metadata = {}
         if dev is not None:
-            stats, predictions = evaluate(model, dev, args.batch_size, device)
+            stats, predictions = evaluate(model, dev, args.batch_size, device, use_v15=use_v15)
             report["internal_validation"] = stats
             key = (sum(stats[op]["regret_3_to_1"] for op in OPS)/2, stats["overall"]["mae"])
-            if variant:
+            if use_v15:
+                decision = v15.selection(stats, OPS, selections)
+                selections.append(decision)
+                key = decision["key"]
+                metadata.update(v15=True, selection=decision, slice_checks_pass=decision["passed"])
+                report.update(metadata)
+                # All epochs can be replayed under either selector without another GPU run.
+                with (folder/"epoch_predictions.jsonl").open("a", encoding="utf8") as f:
+                    for row in predictions:
+                        f.write(json.dumps(dict(epoch=epoch, **row), allow_nan=False) + "\n")
+            elif variant:
                 key = hp.selection_key(stats, OPS)
                 report["slice_checks_pass"] = not key[0]
+                metadata.update(v14=variant, slice_checks_pass=not key[0])
             save = best is None or key < best
             if save:
                 best = key
-                selected = dict(epoch=epoch, **stats)
-                if variant:
-                    selected.update(v14=variant, slice_checks_pass=not key[0])
+                selected = dict(epoch=epoch, **stats, **metadata)
                 dump(folder/"validation_metrics.json", selected)
                 with (folder/"validation_predictions.jsonl").open("w", encoding="utf8") as f:
                     for r in predictions:
@@ -369,8 +396,7 @@ def fit(train, dev, args, device, *, review=None):
                             operations=OPS, features=FEATURES, snapshot=str(SNAPSHOT),
                             source_sha256=RELEASES[arm][1],
                             arm=arm, holdout=args.holdout,
-                            **(dict(v14=variant, review_sha256=hp.INDEX_SHA,
-                                    slice_checks_pass=not key[0]) if variant else {})), temp)
+                            **(dict(review_sha256=hp.INDEX_SHA, **metadata) if metadata else {})), temp)
             temp.replace(target)
         with (folder/"history.jsonl").open("a", encoding="utf8") as f:
             f.write(json.dumps(report, allow_nan=False) + "\n")
@@ -381,7 +407,9 @@ def fit(train, dev, args, device, *, review=None):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--arm", choices=tuple(RELEASES), default="baseline")
-    p.add_argument("--v14", choices=("A", "B", "C"), help="Reviewed rewrite-only ablation")
+    versions = p.add_mutually_exclusive_group()
+    versions.add_argument("--v14", choices=("A", "B", "C"), help="Reviewed rewrite-only ablation")
+    versions.add_argument("--v15", action="store_true", help="v1.4-A plus relation, ranking and EXPAND losses")
     p.add_argument("--data", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--holdout", choices=(*CONVERSATIONS, "none"), default="conv-47")
@@ -394,8 +422,8 @@ def main():
     p.add_argument("--heads", type=int, default=6)
     p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
     args = p.parse_args()
-    if args.v14 and args.arm != "rewrite":
-        p.error("--v14 requires --arm rewrite")
+    if (args.v14 or args.v15) and args.arm != "rewrite":
+        p.error("--v14 and --v15 require --arm rewrite")
     balanced = args.arm != "baseline"
     if balanced and args.holdout != "conv-47":
         p.error("Balanced arms require conv-47 as the internal holdout")
@@ -418,10 +446,12 @@ def main():
             root = OUT.parent / "retrieve_v1_3_rewrite"
         if args.v14:
             root = OUT.parent / f"retrieve_v1_4_{args.v14}"
+        if args.v15:
+            root = OUT.parent / "retrieve_v1_5"
         args.output = root / f"{args.holdout}_seed{args.seed}"
     rows = load_release(args.data, args.arm)
     review = None
-    if args.v14:
+    if args.v14 or args.v15:
         review = hp.load_index(args.data.with_name("reviewed_pairs_v14.json"),
                                rows, REWRITE_SHA)
     records, texts = prepare(rows, rewrite_only=args.arm == "rewrite")
@@ -438,13 +468,15 @@ def main():
                               rewrite=args.arm == "rewrite")
         summary.update(arm=args.arm, epoch_1=mix, pool_groups=len(training)//3,
                        fit_pool=summary.pop("train"))
-    if args.v14:
+    if args.v14 or args.v15:
         critical, pools = review
         summary["review"] = dict(index_sha256=hp.INDEX_SHA,
                                  critical_pool=len(critical), margin=hp.MARGIN,
-                                 margin_weight=hp.MARGIN_WEIGHT if args.v14 in ("A", "C") else 0.,
+                                 margin_weight=hp.MARGIN_WEIGHT if args.v15 or args.v14 in ("A", "C") else 0.,
                                  pair_weight=hp.PAIR_WEIGHT if args.v14 in ("B", "C") else 0.,
-                                 pair_plan=hp.pair_epoch(pools, args.seed, 1)[1])
+                                 pair_plan={} if args.v15 else hp.pair_epoch(pools, args.seed, 1)[1])
+    if args.v15:
+        summary["v15"] = v15.config()
     print(json.dumps(summary), flush=True)
     if args.check_only:
         return

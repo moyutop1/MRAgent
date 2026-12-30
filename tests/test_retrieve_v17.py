@@ -11,6 +11,7 @@ import zipfile
 import torch
 
 from utility import train_retrieve_v1 as tr
+from utility.build_content_balance import observations
 from utility.build_expand_balance import Graph, candidates
 from utility.build_expand_positive import replay
 from utility.retrieve_v17 import HEADS, restore_content_paths
@@ -49,6 +50,28 @@ def data():
 
 
 class RetrieveV17Test(unittest.TestCase):
+    def test_content_observation_and_supplement(self):
+        graph = Graph({f"D1:1-{i}": dict(id=f"D1:1-{i}", origin="D1:1", text=f"part {i}",
+                                         tag="Book", cues=["Ada"]) for i in (1, 2)})
+        trace = dict(sample_id="conv-30", question_id=1, events=[
+            dict(kind="round_start", round=1, seq=1, visible_messages=[
+                dict(role="user", content=json.dumps(dict(key_sentences=["D1:1-1 part 1"])))]),
+            dict(kind="event_by_tag", round=1, seq=2, cue="Ada", tag="Book", returned_content_ids=["D1:1-2"]),
+            dict(kind="tool_result", round=1, seq=3, observation="D1:1-1 part 1\nD1:1-2 part 2")])
+        item, = observations(trace, graph)
+        self.assertEqual((item["mid"], item["ids"], item["prev"]), ("D1:1-2", ["D1:1-1"], []))
+        rows, _ = examples()
+        group = rows[9:]
+        tr.v17.validate_supplement(group, rows[:9], content=True)
+        with self.assertRaises(ValueError):
+            tr.v17.validate_supplement(group, group, content=True)
+        for bad in (dict(group[0]["inputs"]["candidate"], source="hidden"),
+                    group[0]["inputs"]["visible_evidence"][0]):
+            edited = copy.deepcopy(group)
+            edited[0]["inputs"]["candidate"] = bad
+            with self.assertRaises(ValueError):
+                tr.v17.validate_supplement(edited, [], content=True)
+
     def test_reviewed_path_and_provenance(self):
         rows, _ = examples()
         group = rows[3:6]
@@ -134,6 +157,12 @@ class RetrieveV17Test(unittest.TestCase):
             grad = torch.autograd.grad(loss, logit)[0]
             expected[3:6] = base[3:6] * tr.expand_weights(True)[0 if positive else 1]
             torch.testing.assert_close(grad.abs(), expected)
+            if not positive:
+                b["delta_target"][9:] = -.1
+                b["label"][9:] = 0
+            loss = tr.objective(pred, b, positive_expand=True, balanced_content=True)
+            expected[9:] *= tr.content_weights()[0 if positive else 1]
+            torch.testing.assert_close(torch.autograd.grad(loss, logit)[0].abs(), expected)
 
     def test_miss_penalty_is_continuous_and_only_changes_missed_expand_gradients(self):
         batch = next(iter(tr.batches(data(), 12)))

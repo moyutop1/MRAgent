@@ -1,5 +1,31 @@
 # RETRIEVE v1 配对数据
 
+## 历史 CONTENT 补充与等量采样
+
+沿用下节漏选实验的所有数据，另将本地
+`data/utility/retrieve_lifecycle/content_balance_v1/fit.semantic.jsonl.gz`
+原样上传至 AutoDL 仓库同名路径。保留 `expand_positive_v1` 下的同名文件。
+
+```bash
+git pull --ff-only origin main &&
+/root/miniconda3/envs/mra/bin/python -m utility.run_retrieve_v17 --miss-ablation --balanced-content --check-only &&
+/root/miniconda3/envs/mra/bin/python -m utility.run_retrieve_v17 --miss-ablation --balanced-content --seed 7 --epochs 16
+```
+
+每轮 CONTENT 有历史、无历史各 453 组，EXPAND 各 291 组。历史 CONTENT
+每轮保留全部 260 个含正例组，轮换 193 个无正例组。较上一轮方案新增
+35 个含正例组，多抽 116 个原有无正例组。按组加权使历史 CONTENT 的正例
+样本权重占比保持 1/3。三臂仍只改变 EXPAND 漏选代价。每轮样本量增加，
+比较旧结果时需考虑优化步数变化。选轮和验证沿用原始 conv-47 的 1,374 条。
+下载 `result/utility/retrieve_v1_7_content/conv-47_seed7.results.zip`。
+
+本地可在保留原轨迹、图、冻结数据和 `content_balance_v1/reviews.json` 时运行
+`python -m utility.build_content_balance`。每组至少一个节点取自该轮实际工具返回，
+另两个优先从同次返回选取，其次从同对话图选取。历史只用轮前可见节点和路径。
+依据问题、原文、参考答案和已有证据单轮判读了 35 个训练组，得到 37 条正例，
+其中 27 条关键正例。尚未独立复标。其余 477 个训练组和 238 个内部评估组
+仅备后续标注。`pending`、`audit` 和 `review` 文件均不进入训练和选轮。
+
 ## EXPAND 漏选代价消融
 
 在 AutoDL 仓库根目录执行。沿用下文的 v1.7 三个数据文件和

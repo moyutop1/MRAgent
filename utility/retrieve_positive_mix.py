@@ -25,13 +25,12 @@ REWRITE_COUNTS = (1240, 1488, 511, 249)
 # all-negative groups, never duplicate a positive triple or borrow dev rows.
 EQUAL_EXPAND = {**REWRITE_QUOTAS, (0, True): (124, 133, 26, 8)}
 POSITIVE_EXPAND = {**EQUAL_EXPAND, (0, True): (89, 163, 31, 8)}
+BALANCED_CONTENT = {**POSITIVE_EXPAND, (1, True): (193, 191, 59, 10)}
 FIT = {'conv-26', 'conv-30', 'conv-41', 'conv-43', 'conv-44'}
 
 
-def expand_weights(positive_expand=False):
-    """Keep the v1.7 weighted positive fraction and the same total as 291 initial groups."""
-    old = REWRITE_QUOTAS[0, True]
-    new = (POSITIVE_EXPAND if positive_expand else EQUAL_EXPAND)[0, True]
+def history_weights(old, new):
+    """Match the original weighted positive fraction at the new group count."""
     old_positives = sum(n * k for k, n in enumerate(old))
     new_positives = sum(n * k for k, n in enumerate(new))
     bearing = sum(new) * old_positives / (sum(old) * new_positives)
@@ -39,15 +38,27 @@ def expand_weights(positive_expand=False):
     return bearing, nonpositive
 
 
+def expand_weights(positive_expand=False):
+    return history_weights(REWRITE_QUOTAS[0, True], (POSITIVE_EXPAND if positive_expand else EQUAL_EXPAND)[0, True])
+
+
+def content_weights():
+    return history_weights(REWRITE_QUOTAS[1, True], BALANCED_CONTENT[1, True])
+
+
 def epoch_groups(records, seed, epoch, control=False, *, rewrite=False, equal_expand=False,
-                 positive_expand=False):
+                 positive_expand=False, balanced_content=False):
     if control and rewrite:
         raise ValueError('Resampling is only defined for the v1.1 control')
     plan = REWRITE_QUOTAS if rewrite else QUOTAS
+    if balanced_content and not positive_expand:
+        raise ValueError("Balanced CONTENT requires the reviewed EXPAND pool")
     if equal_expand or positive_expand:
         if not rewrite:
             raise ValueError("Equal EXPAND requires rewrite groups")
         plan = POSITIVE_EXPAND if positive_expand else EQUAL_EXPAND
+        if balanced_content:
+            plan = BALANCED_CONTENT
     if epoch < 1 or len(records) % 3:
         raise ValueError('Expected full triples and one-based epoch')
     pools = defaultdict(list)
@@ -95,6 +106,10 @@ def epoch_groups(records, seed, epoch, control=False, *, rewrite=False, equal_ex
         expected = (1337, 1779, 551, 275) if positive_expand else (1337, 1779, 511, 249)
         if metrics["expand_history"]["distinct_groups"] != metrics["expand_initial"]["distinct_groups"]:
             raise ValueError("EXPAND must have equal distinct group counts")
+    if balanced_content:
+        expected = (1488, 2232, 588, 302)
+        if metrics["content_history"]["distinct_groups"] != metrics["content_initial"]["distinct_groups"]:
+            raise ValueError("CONTENT must have equal distinct group counts")
     if ((len(ids), history['n'], history['positive']) != expected[:3] or
             (not control and history['critical'] != expected[3])):
         raise ValueError('Unexpected exposure counts')

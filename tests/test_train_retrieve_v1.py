@@ -7,7 +7,7 @@ import unittest
 
 import torch
 
-from utility.retrieve_positive_mix import epoch_groups, expand_weights
+from utility.retrieve_positive_mix import content_weights, epoch_groups, expand_weights
 from utility.train_retrieve_v1 import (
     FACTOR_NAMES, LifecycleUtilityModel, OPS, RELATIONS, batches, dataset,
     evaluate, fit, metrics, prepare,
@@ -181,6 +181,24 @@ class RetrieveTrainingTest(unittest.TestCase):
         self.assertAlmostEqual(bearing * 249 / 873, 209 / 582)
         with self.assertRaises(ValueError):
             epoch_groups(records, 7, 1, rewrite=True, equal_expand=True)
+        start = len(records)
+        add(1, True, (0, 33, 2, 0))
+        for i in range(start, start + 27*3, 3):
+            records[i]["delta_target"] = .4
+        with self.assertRaises(ValueError):
+            epoch_groups(records, 7, 1, rewrite=True, balanced_content=True)
+        for epoch in (1, 2, 16):
+            ids, mix = epoch_groups(records, 7, epoch, rewrite=True, positive_expand=True, balanced_content=True)
+            self.assertEqual(len(set(ids)), 1488)
+            self.assertTrue(set(range(start, len(records), 3)).issubset(ids))
+            self.assertEqual(mix["history_fraction"], .5)
+            for name in ("content_history", "content_initial"):
+                self.assertEqual(mix["exposures"][name]["distinct_groups"], 453)
+            self.assertEqual(mix["exposures"]["content_history"]["positive"], 339)
+            self.assertEqual(mix["exposures"]["expand_history"]["positive"], 249)
+        bearing, negative = content_weights()
+        self.assertAlmostEqual(bearing * 260 + negative * 193, 453)
+        self.assertAlmostEqual(bearing * 339 / 1359, 302 / 906)
 
     def test_training_roundtrip(self):
         records, texts = prepare(examples())

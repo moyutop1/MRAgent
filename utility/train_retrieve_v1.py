@@ -19,7 +19,7 @@ from utility.audit_retrieve_recall import SNAPSHOT
 from utility import retrieve_history_pairs as hp
 from utility import retrieve_v15 as v15
 from utility import retrieve_v17 as v17
-from utility.retrieve_positive_mix import expand_weights, epoch_groups
+from utility.retrieve_positive_mix import content_weights, expand_weights, epoch_groups
 from utility.run_write_v9 import ROOT
 from utility.write_lifecycle_data import FACTOR_NAMES, read_jsonl
 from utility.write_lifecycle_encoding import (
@@ -214,11 +214,14 @@ def batches(data, batch_size, seed=None, *, starts=None):
     return DataLoader(data, batch_sampler=blocks, collate_fn=collate_lifecycle)
 
 
-def objective(pred, b, *, use_v15=False, equal_expand=False, positive_expand=False, miss_ratio=1):
+def objective(pred, b, *, use_v15=False, equal_expand=False, positive_expand=False, miss_ratio=1,
+              balanced_content=False):
     # Continuous pair gaps also handle all-negative and multi-positive groups.
     delta, gold = pred["delta_utility"], b["delta_target"]
     err = (delta - gold).reshape(-1, 3)
     gaps = err[:, :, None] - err[:, None, :]
+    if balanced_content and not positive_expand:
+        raise ValueError("Balanced CONTENT requires the reviewed EXPAND pool")
     if miss_ratio != 1 and (not positive_expand or miss_ratio not in (2, 3)):
         raise ValueError("Miss ablation requires the supplemented EXPAND schedule and ratio 1, 2 or 3")
     if equal_expand or positive_expand:
@@ -231,6 +234,9 @@ def objective(pred, b, *, use_v15=False, equal_expand=False, positive_expand=Fal
         negative = (gold <= 0).reshape(-1, 3).all(1).repeat_interleave(3)
         scale = torch.where(negative, nonpositive, bearing)
         weight = torch.where(history & path, scale, 1.)
+        if balanced_content:
+            bearing, nonpositive = content_weights()
+            weight = torch.where(history & ~path, torch.where(negative, nonpositive, bearing), weight)
         regression = F.smooth_l1_loss(delta, gold, beta=.1, reduction="none")
         if miss_ratio > 1:
             # Only the error beyond the SKIP boundary is charged extra. The
@@ -332,6 +338,7 @@ def fit(train, dev, args, device, *, review=None):
     head_arm = getattr(args, "v17", None)
     equal_expand = getattr(args, "equal_expand", False)
     positive_expand = getattr(args, "positive_expand", False)
+    balanced_content = getattr(args, "balanced_content", False)
     miss_ratio = getattr(args, "miss_ratio", 1)
     config = dict(input_dim=train.input_dim, hidden_dim=args.hidden_dim, num_heads=args.heads,
                   comparison="field", structural_dim=len(FEATURES),
@@ -356,7 +363,7 @@ def fit(train, dev, args, device, *, review=None):
         if arm != "baseline":
             starts, mix = epoch_groups(train.records, args.seed, epoch, control=arm == "resample",
                                        rewrite=arm == "rewrite", equal_expand=equal_expand,
-                                       positive_expand=positive_expand)
+                                       positive_expand=positive_expand, balanced_content=balanced_content)
         seen = 0
         loader = batches(train, args.batch_size, args.seed + epoch, starts=starts)
         pair_steps = defaultdict(list)
@@ -374,7 +381,7 @@ def fit(train, dev, args, device, *, review=None):
             opt.zero_grad(set_to_none=True)
             pred = forward_batch(model, b)
             loss = objective(pred, b, use_v15=use_v15, equal_expand=equal_expand,
-                             positive_expand=positive_expand, miss_ratio=miss_ratio)
+                             positive_expand=positive_expand, miss_ratio=miss_ratio, balanced_content=balanced_content)
             if use_margin:
                 mask = [case in critical for case in raw["case_id"]]
                 margin_count += sum(mask)
@@ -420,6 +427,8 @@ def fit(train, dev, args, device, *, review=None):
                     if positive_expand:
                         metadata["supplement_sha256"] = v17.SUPPLEMENT_SHA
                         metadata["miss_ratio"] = miss_ratio
+                    if balanced_content:
+                        metadata["content_sha256"] = v17.CONTENT_SHA
                 else:
                     metadata.update(v15=True)
                 report.update(metadata)
@@ -467,6 +476,7 @@ def main():
     schedule = p.add_mutually_exclusive_group()
     schedule.add_argument("--equal-expand", action="store_true", help="1:1 on the original fit pool")
     schedule.add_argument("--positive-expand", action="store_true", help="1:1 including reviewed fit additions")
+    p.add_argument("--balanced-content", action="store_true", help="Use 453:453 CONTENT groups with reviewed history")
     p.add_argument("--miss-ratio", type=int, choices=(1, 2, 3), default=1,
                    help="Multiplier for the EXPAND regression gradient on missed positive paths")
     p.add_argument("--data", type=Path)
@@ -481,6 +491,8 @@ def main():
     p.add_argument("--heads", type=int, default=6)
     p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
     args = p.parse_args()
+    if args.balanced_content and not args.positive_expand:
+        p.error("--balanced-content requires --positive-expand")
     if args.miss_ratio > 1 and (args.v17 != "A" or not args.positive_expand):
         p.error("--miss-ratio 2/3 requires --v17 A --positive-expand")
     if (args.equal_expand or args.positive_expand) and not args.v17:
@@ -516,6 +528,8 @@ def main():
             root = OUT.parent / v17.run_name(args.equal_expand, args.positive_expand) / args.v17
             if args.miss_ratio > 1:
                 root = OUT.parent / "retrieve_v1_7_miss" / f"ratio_{args.miss_ratio}"
+            if args.balanced_content:
+                root = OUT.parent / "retrieve_v1_7_content" / args.v17 / f"ratio_{args.miss_ratio}"
         args.output = root / f"{args.holdout}_seed{args.seed}"
     rows = load_release(args.data, args.arm)
     review = None
@@ -533,6 +547,9 @@ def main():
             # Append only after resolving v1.4 review IDs and joining the two frozen base releases.
             supplement = args.data.parent.parent / "expand_positive_v1/fit.semantic.jsonl.gz"
             rows.extend(v17.load_supplement(supplement, rows))
+        if args.balanced_content:
+            content_file = args.data.parent.parent / "content_balance_v1/fit.semantic.jsonl.gz"
+            rows.extend(v17.load_supplement(content_file, rows, content=True))
     records, texts = prepare(rows, rewrite_only=args.arm == "rewrite", content_paths=bool(args.v17))
     training = [r for r in records if r["sample_id"] != args.holdout]
     validation = [r for r in records if r["sample_id"] == args.holdout]
@@ -542,11 +559,12 @@ def main():
                    options=vars(args) | {"output": str(args.output), "data": str(args.data)})
     if balanced:
         expected = 7446 if args.arm == "resample" else 11301
-        if len(training) != expected + (105 if args.positive_expand else 0) or len(validation) != 1374:
+        expected += 105 * (int(args.positive_expand) + int(args.balanced_content))
+        if len(training) != expected or len(validation) != 1374:
             raise ValueError("Unexpected internal split")
         _, mix = epoch_groups(training, args.seed, 1, control=args.arm == "resample",
                               rewrite=args.arm == "rewrite", equal_expand=args.equal_expand,
-                              positive_expand=args.positive_expand)
+                              positive_expand=args.positive_expand, balanced_content=args.balanced_content)
         summary.update(arm=args.arm, epoch_1=mix, pool_groups=len(training)//3,
                        fit_pool=summary.pop("train"))
     if reviewed:
@@ -565,6 +583,11 @@ def main():
         if args.positive_expand:
             summary["v17"].update(supplement_sha256=v17.SUPPLEMENT_SHA, supplement_path=str(supplement),
                                   miss_ratio=args.miss_ratio)
+        if args.balanced_content:
+            bearing, nonpositive = content_weights()
+            summary["v17"].update(content_sha256=v17.CONTENT_SHA, content_path=str(content_file),
+                                  history_content_group_weights=dict(all_nonpositive=nonpositive,
+                                                                     positive_bearing=bearing))
         if args.equal_expand or args.positive_expand:
             bearing, nonpositive = expand_weights(args.positive_expand)
             summary["v17"]["history_expand_group_weights"] = dict(

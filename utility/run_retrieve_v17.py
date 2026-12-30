@@ -51,6 +51,7 @@ def package(root, seed, epochs, *, miss_ablation=False):
             raise ValueError(f"Wrong EXPAND miss ablation: {folder}")
         signature = (run["data_sha256"], run["v17"]["history_sha256"], run["snapshot"],
                      run["v17"].get("supplement_sha256"), run["v17"].get("history_expand_group_weights"),
+                     run["v17"].get("content_sha256"), run["v17"].get("history_content_group_weights"),
                      run["review"], [h["training_mix"] for h in history])
         if reference is not None and signature != reference:
             raise ValueError("Data, snapshot or training mix differs across arms")
@@ -101,8 +102,14 @@ def main():
     schedule.add_argument("--positive-expand", action="store_true", help="Add reviewed EXPAND groups at 1:1")
     schedule.add_argument("--miss-ablation", action="store_true",
                           help="Fix head A, include reviewed EXPAND groups and compare miss ratios 1, 2, 3")
+    parser.add_argument("--balanced-content", action="store_true",
+                        help="Add reviewed CONTENT and balance both routes in the miss ablation")
     args = parser.parse_args()
+    if args.balanced_content and not args.miss_ablation:
+        parser.error("--balanced-content requires --miss-ablation")
     name = "retrieve_v1_7_miss" if args.miss_ablation else run_name(args.equal_expand, args.positive_expand)
+    if args.balanced_content:
+        name = "retrieve_v1_7_content"
     default_root = OUT.with_name(name)
     root = (args.output_root or default_root).resolve() / f"conv-47_seed{args.seed}"
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
@@ -112,6 +119,8 @@ def main():
         cmd.append("--equal-expand")
     if args.positive_expand or args.miss_ablation:
         cmd.append("--positive-expand")
+    if args.balanced_content:
+        cmd.append("--balanced-content")
     plan = experiments(args.miss_ablation)
     if args.check_only:
         # Validate the common split once and exercise the non-default ratio guard.

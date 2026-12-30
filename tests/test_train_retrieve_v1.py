@@ -156,6 +156,14 @@ class RetrieveTrainingTest(unittest.TestCase):
             self.assertEqual(mix["exposures"]["all_initial"]["positive"], 1027)
             covered.update(ids)
         self.assertEqual(covered, set(range(0, 11301, 3)))
+        ids, mix = epoch_groups(records, 7, 1, rewrite=True, equal_expand=True)
+        self.assertEqual(len(set(ids)), 1337)
+        for name in ("expand_initial", "expand_history"):
+            self.assertEqual(mix["exposures"][name]["distinct_groups"], 291)
+        self.assertEqual(mix["exposures"]["expand_history"]["positive"], 209)
+        self.assertNotEqual(ids, epoch_groups(records, 7, 2, rewrite=True, equal_expand=True)[0])
+        with self.assertRaises(ValueError):
+            epoch_groups(records, 7, 1, equal_expand=True)
         with self.assertRaises(ValueError):
             epoch_groups(records, 7, 1, control=True, rewrite=True)
 

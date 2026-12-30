@@ -1,5 +1,43 @@
 # RETRIEVE v1 配对数据
 
+## 历史与无历史 EXPAND 的 1∶1 对照
+
+**立即可跑的采样对照**使用下文 v1.7 的三个已核验文件。在 AutoDL 仓库根目录执行
+
+```bash
+git pull --ff-only origin main &&
+/root/miniconda3/envs/mra/bin/python -m utility.run_retrieve_v17 --equal-expand --check-only &&
+/root/miniconda3/envs/mra/bin/python -m utility.run_retrieve_v17 --equal-expand --seed 7 --epochs 16
+```
+
+下载 `result/utility/retrieve_v1_7_equal/conv-47_seed7.results.zip`。核对各组
+`history.jsonl` 内的 `training_mix.exposures` 和 `epoch_comparison.csv`。
+保持原有 1,374 条内部验证记录、判定阈值与选轮规则。每轮无历史 EXPAND
+291 组，历史 EXPAND 从 194 组增加到 291 组，轮内不重复。CONTENT 采样不变。
+原来已每轮使用全部 167 个含正例的历史 EXPAND 组，新增 97 组均不含正例。
+为保持该子集原来的加权正例比例，常规目标中含正例组权重为 1.5，
+全非正组为 1.5 × 27/124，其他组权重为 1。另加的复核边距项沿用原计算。
+每轮总行数从 3,720 增至 4,011，优化步数也会变化。此对照不会新增已标注正例。
+
+**另行扩建的待标注池**由本地 `python -B -m utility.build_expand_balance` 生成。
+依赖原始轨迹归档、LoCoMo 数据与 v1.3 训练文件。生成目录为
+`data/utility/retrieve_lifecycle/expand_balance_v1/`。原有文件保持不变。
+
+| 范围 | 原历史组 | 新增历史组 | 合计历史组 | 无历史组 | 历史问题数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fit 五个会话 | 555 | 317 | 872 | 872 | 304 → 375 |
+| internal 单独的 conv-47 | 12 | 134 | 146 | 146 | 10 → 74 |
+
+新增组使用一次真实导航调用及同一 Cue 下的两条图路径，固定同一轮前状态。
+选样优先考虑有新节点、尚未走过的路径。重复访问保留实际历史，不指定正负。
+每个范围的 `*.inputs.jsonl.gz` 包含原有和新增的 EXPAND 候选，均无标签。
+只有 `operation` 和 `inputs` 可参与推理。新增组的 `*.audit.jsonl.gz` 用于检查
+实际调用和节点 ID，`*.review.jsonl.gz` 仅供盲审，提供参考答案与各路径
+实际可返回的带日期改写，不提供实际调用选项。不要把这两份文件当成模型输入。
+须按 v1.3 语义独立复核 Delta、七因子和关系后才能用于训练或评估。
+`manifest.json` 的新增 gold 来源统计在选样后计算。命中原发言 ID 不能证明
+具体改写包含答案，也不能据此判定其他路径没有桥接价值。
+
 ## v1.7 效用头消融与路径证据
 
 在 AutoDL 仓库根目录运行。以下命令依次完成数据核验、A/B/C 三组

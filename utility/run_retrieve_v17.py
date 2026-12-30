@@ -81,12 +81,16 @@ def main():
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--epochs", type=int, default=16)
     parser.add_argument("--check-only", action="store_true")
-    parser.add_argument("--output-root", type=Path, default=OUT)
+    parser.add_argument("--output-root", type=Path)
+    parser.add_argument("--equal-expand", action="store_true", help="Use 291:291 distinct EXPAND training triples")
     args = parser.parse_args()
-    root = args.output_root.resolve() / f"conv-47_seed{args.seed}"
+    default_root = OUT.with_name("retrieve_v1_7_equal") if args.equal_expand else OUT
+    root = (args.output_root or default_root).resolve() / f"conv-47_seed{args.seed}"
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
     cmd = [sys.executable, "-u", "-m", "utility.train_retrieve_v1", "--arm", "rewrite",
            "--seed", str(args.seed), "--epochs", str(args.epochs), "--holdout", "conv-47"]
+    if args.equal_expand:
+        cmd.append("--equal-expand")
     if args.check_only:
         # The data and train/holdout partition are identical for all three arms.
         subprocess.run(cmd + ["--v17", "A", "--check-only"], cwd=ROOT, env=env, check=True)

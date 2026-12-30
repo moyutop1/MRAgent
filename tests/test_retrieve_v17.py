@@ -11,6 +11,7 @@ import zipfile
 import torch
 
 from utility import train_retrieve_v1 as tr
+from utility.build_expand_balance import Graph, candidates
 from utility.retrieve_v17 import HEADS, restore_content_paths
 from utility.run_retrieve_v17 import package
 
@@ -47,6 +48,51 @@ def data():
 
 
 class RetrieveV17Test(unittest.TestCase):
+    def test_pre_round_expand_only(self):
+        nodes = {}
+        for i, tag in enumerate(("old", "actual", "other", "third", "parallel"), 1):
+            mid = f"D1:{i}-1"
+            nodes[mid] = dict(id=mid, origin=f"D1:{i}", text=f"rewrite {i}", tag=tag, cues=["Ada"])
+        graph = Graph(nodes)
+        def call(seq, i, tag):
+            return dict(kind="event_by_tag", round=int(seq > 1), seq=seq, cue="Ada", tag=tag,
+                        phase="initial" if seq == 1 else "navigation", returned_content_ids=[f"D1:{i}-1"])
+        start = dict(kind="round_start", round=1, seq=2, visible_messages=[
+            dict(role="user", content=json.dumps(dict(key_sentences=["D1:1-1 previous"]))),
+            dict(role="assistant", content="D1:5-1")])
+        trace = dict(sample_id="conv-26", question_id=8, question="Who?", category=1,
+                     events=[call(1, 1, "old"), start, call(3, 5, "parallel"), call(4, 2, "actual")])
+        def groups():
+            return list(candidates(trace, graph, {"D1:1": "2023-01-01"}, {("conv-26", 8, 3)}, set()))
+        [(rows, audit)] = groups()
+        self.assertEqual(rows[audit["observed_option"]]["inputs"]["candidate"]["tag"], "actual")
+        self.assertEqual(len({r["inputs"]["candidate"]["tag"] for r in rows}), 3)
+        for r in rows:
+            x = r["inputs"]
+            self.assertEqual(x["explored_paths"], [["Ada", "old"]])
+            self.assertEqual(x["visible_evidence"], [dict(content="rewrite 1", time="2023-01-01")])
+            self.assertNotIn("parallel", json.dumps(r))
+            self.assertNotIn("judgment", r)
+        start["visible_messages"] = []
+        self.assertEqual(groups(), [])
+
+    def test_equal_expand_weights(self):
+        b = next(iter(tr.batches(data(), 12)))
+        # Order is initial EXPAND, history EXPAND and two CONTENT groups.
+        logit = torch.zeros(12, requires_grad=True)
+        pred = dict(utility_logit=logit, delta_utility=torch.zeros(12),
+                    factor_scores=torch.zeros(12, 7), relation_logits=torch.zeros(12, 6))
+        base = torch.autograd.grad(tr.objective(pred, b), logit)[0].abs()
+        for positive, weight in ((True, 1.5), (False, 1.5 * 27/124)):
+            if not positive:
+                b["delta_target"][3:6] = -.1
+                b["label"][3:6] = 0
+            loss = tr.objective(pred, b, equal_expand=True)
+            grad = torch.autograd.grad(loss, logit)[0]
+            expected = base.clone()
+            expected[3:6] *= weight
+            torch.testing.assert_close(grad.abs(), expected)
+
     def test_history_join_and_binding(self):
         rows, old = examples()
         self.assertEqual(restore_content_paths(rows, old), {"fit": 3})

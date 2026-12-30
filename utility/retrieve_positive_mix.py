@@ -24,18 +24,30 @@ REWRITE_COUNTS = (1240, 1488, 511, 249)
 # Interim 1:1 fit schedule on the already judged release. Rotate more distinct
 # all-negative groups, never duplicate a positive triple or borrow dev rows.
 EQUAL_EXPAND = {**REWRITE_QUOTAS, (0, True): (124, 133, 26, 8)}
-EXPAND_NEGATIVE_WEIGHT = REWRITE_QUOTAS[0, True][0] / EQUAL_EXPAND[0, True][0]
+POSITIVE_EXPAND = {**EQUAL_EXPAND, (0, True): (89, 163, 31, 8)}
 FIT = {'conv-26', 'conv-30', 'conv-41', 'conv-43', 'conv-44'}
 
 
-def epoch_groups(records, seed, epoch, control=False, *, rewrite=False, equal_expand=False):
+def expand_weights(positive_expand=False):
+    """Keep the v1.7 weighted positive fraction and the same total as 291 initial groups."""
+    old = REWRITE_QUOTAS[0, True]
+    new = (POSITIVE_EXPAND if positive_expand else EQUAL_EXPAND)[0, True]
+    old_positives = sum(n * k for k, n in enumerate(old))
+    new_positives = sum(n * k for k, n in enumerate(new))
+    bearing = sum(new) * old_positives / (sum(old) * new_positives)
+    nonpositive = (sum(new) - bearing * sum(new[1:])) / new[0]
+    return bearing, nonpositive
+
+
+def epoch_groups(records, seed, epoch, control=False, *, rewrite=False, equal_expand=False,
+                 positive_expand=False):
     if control and rewrite:
         raise ValueError('Resampling is only defined for the v1.1 control')
     plan = REWRITE_QUOTAS if rewrite else QUOTAS
-    if equal_expand:
+    if equal_expand or positive_expand:
         if not rewrite:
             raise ValueError("Equal EXPAND requires rewrite groups")
-        plan = EQUAL_EXPAND
+        plan = POSITIVE_EXPAND if positive_expand else EQUAL_EXPAND
     if epoch < 1 or len(records) % 3:
         raise ValueError('Expected full triples and one-based epoch')
     pools = defaultdict(list)
@@ -79,8 +91,8 @@ def epoch_groups(records, seed, epoch, control=False, *, rewrite=False, equal_ex
                 critical=sum(r['delta_target'] >= .30 for r in rows))
     history = metrics['all_history']
     expected = REWRITE_COUNTS if rewrite else (1360, 1632, 561, 209)
-    if equal_expand:
-        expected = (1337, 1779, 511, 249)
+    if equal_expand or positive_expand:
+        expected = (1337, 1779, 551, 275) if positive_expand else (1337, 1779, 511, 249)
         if metrics["expand_history"]["distinct_groups"] != metrics["expand_initial"]["distinct_groups"]:
             raise ValueError("EXPAND must have equal distinct group counts")
     if ((len(ids), history['n'], history['positive']) != expected[:3] or

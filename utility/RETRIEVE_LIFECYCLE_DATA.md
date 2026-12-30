@@ -1,5 +1,51 @@
 # RETRIEVE v1 配对数据
 
+## 新增历史 EXPAND 正例
+
+在原 v1.7 的三个本地文件之外，另上传
+`data/utility/retrieve_lifecycle/expand_positive_v1/fit.semantic.jsonl.gz`
+至 AutoDL 仓库的相同路径。SHA256 为
+`44550da6300371fa4941bbba2fb5c513b4efd31e8ead2c333e19964e4afa15dc`。
+保留原压缩字节。其余复核材料仅留本地。
+
+先同步与核验。以下命令不会训练模型。
+
+```bash
+git pull --ff-only origin main &&
+/root/miniconda3/envs/mra/bin/python -m utility.run_retrieve_v17 --positive-expand --check-only
+```
+
+准备好启动训练时执行
+
+```bash
+/root/miniconda3/envs/mra/bin/python -m utility.run_retrieve_v17 --positive-expand --seed 7 --epochs 16
+```
+
+下载 `result/utility/retrieve_v1_7_positive/conv-47_seed7.results.zip`。
+该模式已包含 1∶1 采样，与下文 `--equal-expand` 对照互斥。
+
+补充包只用五个拟合会话，共 35 道问题，每题一个真实轮前状态，
+同一 Cue 下三个实际存在的 Tag。9 组的主路径在当轮调用，7 组在当轮
+候选中可见、后续调用，19 组在当轮可见但轨迹未调用。对后两类用
+匹配轨迹的归档图回放，考查当时若展开会新增什么。每组另两项为图中对照。
+按改写文本逐项判断，包含 30 个单正例组和 5 个双正例组。使用参考信息
+定向寻找机会，不能据此估计线上正例比例。判分来自本次单人次语义复核，
+未经独立复标。conv-26/41 使用各自轨迹归档图，不参与 v1.4 前后配对。
+
+本地 `python -B -m utility.build_expand_positive` 使用已完成的 `reviews.json`
+重放归档，核对问题、轮前历史、路径可见性、节点集合及重复输入，生成补充包、
+`audit.jsonl.gz` 和 `manifest.json`。新增行的 `seq` 指向轮开始，实际调用事件号
+另存于审计文件。路径来源、展开结果、参考答案、判分与理由均不可作模型特征。
+该补充包与先前待标注池存在交集，不要直接拼接两者。
+
+已标注历史 EXPAND 池从 555 组增至 590 组，无历史 872 组。每轮双方各 291 组，
+历史组包含所有 202 个含正例组和轮换的 89 个全非正组，共 249 条正例、106 条
+关键正例。保留原 v1.7 历史 EXPAND 的加权正例比例 209/582，常规目标中
+两类组权重分别约 1.259 和 0.412。维持原 43 项边距、CONTENT 采样、
+阈值、选轮规则和 1,374 条 conv-47 验证记录。训练集总计 11,406 条，
+每轮使用 4,011 条。检查 `run.json` 的补充包哈希和 `history.jsonl` 的
+`training_mix.exposures.expand_history`。
+
 ## 历史与无历史 EXPAND 的 1∶1 对照
 
 **立即可跑的采样对照**使用下文 v1.7 的三个已核验文件。在 AutoDL 仓库根目录执行

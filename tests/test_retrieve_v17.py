@@ -12,6 +12,7 @@ import torch
 
 from utility import train_retrieve_v1 as tr
 from utility.build_expand_balance import Graph, candidates
+from utility.build_expand_positive import replay
 from utility.retrieve_v17 import HEADS, restore_content_paths
 from utility.run_retrieve_v17 import package
 
@@ -48,6 +49,43 @@ def data():
 
 
 class RetrieveV17Test(unittest.TestCase):
+    def test_reviewed_path_and_provenance(self):
+        rows, _ = examples()
+        group = rows[3:6]
+        tr.v17.validate_supplement(group, rows[:3])
+        with self.assertRaises(ValueError):
+            tr.v17.validate_supplement(group, group)
+        for key, value in (("sample_id", "conv-47"), ("round", 0)):
+            with self.assertRaises(ValueError):
+                tr.v17.validate_supplement([dict(r, **{key: value}) for r in group], [])
+        graph = Graph({f"D1:{i}-1": dict(id=f"D1:{i}-1", origin=f"D1:{i}", text=f"text {i}",
+                                         tag=f"Book {i}", cues=["Ada"]) for i in range(4)})
+        initial = dict(key_sentences=["D1:3-1 earlier"], keys_candidates=[dict(key="Ada", tags=["Book 0"])])
+        start = dict(seq=7, round=1, kind="round_start", visible_messages=[
+            dict(role="user", content=json.dumps(initial))])
+        trace = dict(sample_id="conv-30", question_id=1, category=2, question="Which?", events=[start])
+        spec = dict(sample_id="conv-30", question_id=1, round=1, round_start=7,
+                    observed_seq=None, cue="Ada", prior=[], visible=["D1:3-1"],
+                    choices=[dict(tag=f"Book {i}", returns=[f"D1:{i}-1"],
+                                  judgment=dict(r["judgment"], reason="review")) for i, r in enumerate(group)])
+        def check():
+            return replay("g", spec, trace, graph, {"D1:3": "2023-01-01"})
+        result, audit = check()
+        self.assertEqual(audit["role"], "shown_only")
+        self.assertNotIn("text 0", json.dumps(result))
+        self.assertNotIn("returns", json.dumps(result))
+        trace["events"].append(dict(seq=9, round=2, kind="event_by_tag", cue="Ada",
+                                    tag="Book 0", phase="navigation", returned_content_ids=["D1:0-1"]))
+        self.assertEqual(check()[1]["role"], "shown_called_later")
+        trace["events"][-1]["round"] = 1
+        with self.assertRaises(ValueError):
+            check()
+        spec["observed_seq"] = 9
+        self.assertEqual(check()[1]["role"], "called")
+        spec["choices"][0]["returns"] = ["D1:2-1"]
+        with self.assertRaises(ValueError):
+            check()
+
     def test_pre_round_expand_only(self):
         nodes = {}
         for i, tag in enumerate(("old", "actual", "other", "third", "parallel"), 1):
@@ -91,6 +129,10 @@ class RetrieveV17Test(unittest.TestCase):
             grad = torch.autograd.grad(loss, logit)[0]
             expected = base.clone()
             expected[3:6] *= weight
+            torch.testing.assert_close(grad.abs(), expected)
+            loss = tr.objective(pred, b, positive_expand=True)
+            grad = torch.autograd.grad(loss, logit)[0]
+            expected[3:6] = base[3:6] * tr.expand_weights(True)[0 if positive else 1]
             torch.testing.assert_close(grad.abs(), expected)
 
     def test_history_join_and_binding(self):

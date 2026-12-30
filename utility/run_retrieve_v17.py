@@ -8,7 +8,7 @@ import subprocess
 import sys
 import zipfile
 
-from utility.retrieve_v17 import HEADS
+from utility.retrieve_v17 import HEADS, run_name
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "result/utility/retrieve_v1_7"
@@ -38,6 +38,7 @@ def package(root, seed, epochs):
                 or min(history, key=lambda h: h["selection"]["key"])["epoch"] != selected["epoch"]):
             raise ValueError(f"Incomplete or mismatched experiment: {folder}")
         signature = (run["data_sha256"], run["v17"]["history_sha256"], run["snapshot"],
+                     run["v17"].get("supplement_sha256"), run["v17"].get("history_expand_group_weights"),
                      run["review"], [h["training_mix"] for h in history])
         if reference is not None and signature != reference:
             raise ValueError("Data, snapshot or training mix differs across arms")
@@ -82,15 +83,19 @@ def main():
     parser.add_argument("--epochs", type=int, default=16)
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--output-root", type=Path)
-    parser.add_argument("--equal-expand", action="store_true", help="Use 291:291 distinct EXPAND training triples")
+    schedule = parser.add_mutually_exclusive_group()
+    schedule.add_argument("--equal-expand", action="store_true", help="Use the original pool at 1:1")
+    schedule.add_argument("--positive-expand", action="store_true", help="Add reviewed EXPAND groups at 1:1")
     args = parser.parse_args()
-    default_root = OUT.with_name("retrieve_v1_7_equal") if args.equal_expand else OUT
+    default_root = OUT.with_name(run_name(args.equal_expand, args.positive_expand))
     root = (args.output_root or default_root).resolve() / f"conv-47_seed{args.seed}"
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
     cmd = [sys.executable, "-u", "-m", "utility.train_retrieve_v1", "--arm", "rewrite",
            "--seed", str(args.seed), "--epochs", str(args.epochs), "--holdout", "conv-47"]
     if args.equal_expand:
         cmd.append("--equal-expand")
+    if args.positive_expand:
+        cmd.append("--positive-expand")
     if args.check_only:
         # The data and train/holdout partition are identical for all three arms.
         subprocess.run(cmd + ["--v17", "A", "--check-only"], cwd=ROOT, env=env, check=True)

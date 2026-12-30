@@ -7,7 +7,7 @@ import unittest
 
 import torch
 
-from utility.retrieve_positive_mix import epoch_groups
+from utility.retrieve_positive_mix import epoch_groups, expand_weights
 from utility.train_retrieve_v1 import (
     FACTOR_NAMES, LifecycleUtilityModel, OPS, RELATIONS, batches, dataset,
     evaluate, fit, metrics, prepare,
@@ -166,6 +166,21 @@ class RetrieveTrainingTest(unittest.TestCase):
             epoch_groups(records, 7, 1, equal_expand=True)
         with self.assertRaises(ValueError):
             epoch_groups(records, 7, 1, control=True, rewrite=True)
+        start = len(records)
+        add(0, True, (0, 30, 5, 0))
+        for i in range(start, start + 26*3, 3):
+            records[i]["delta_target"] = .4
+        for epoch in (1, 2, 16):
+            ids, mix = epoch_groups(records, 7, epoch, rewrite=True, positive_expand=True)
+            self.assertEqual(len(set(ids)), 1337)
+            self.assertTrue(set(range(start, len(records), 3)).issubset(ids))
+            self.assertEqual(mix["exposures"]["expand_history"]["positive"], 249)
+            self.assertEqual(mix["exposures"]["expand_initial"]["distinct_groups"], 291)
+        bearing, negative = expand_weights(True)
+        self.assertAlmostEqual(bearing * 202 + negative * 89, 291)
+        self.assertAlmostEqual(bearing * 249 / 873, 209 / 582)
+        with self.assertRaises(ValueError):
+            epoch_groups(records, 7, 1, rewrite=True, equal_expand=True)
 
     def test_training_roundtrip(self):
         records, texts = prepare(examples())

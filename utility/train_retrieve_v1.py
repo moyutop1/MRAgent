@@ -19,7 +19,7 @@ from utility.audit_retrieve_recall import SNAPSHOT
 from utility import retrieve_history_pairs as hp
 from utility import retrieve_v15 as v15
 from utility import retrieve_v17 as v17
-from utility.retrieve_positive_mix import EXPAND_NEGATIVE_WEIGHT, epoch_groups
+from utility.retrieve_positive_mix import expand_weights, epoch_groups
 from utility.run_write_v9 import ROOT
 from utility.write_lifecycle_data import FACTOR_NAMES, read_jsonl
 from utility.write_lifecycle_encoding import (
@@ -214,21 +214,21 @@ def batches(data, batch_size, seed=None, *, starts=None):
     return DataLoader(data, batch_sampler=blocks, collate_fn=collate_lifecycle)
 
 
-def objective(pred, b, *, use_v15=False, equal_expand=False):
+def objective(pred, b, *, use_v15=False, equal_expand=False, positive_expand=False):
     # Continuous pair gaps also handle all-negative and multi-positive groups.
     delta, gold = pred["delta_utility"], b["delta_target"]
     err = (delta - gold).reshape(-1, 3)
     gaps = err[:, :, None] - err[:, None, :]
-    if equal_expand:
+    if equal_expand or positive_expand:
         if use_v15:
             raise ValueError("Equal EXPAND uses the v1.7 objective")
         # Keep the effective historical EXPAND sign mix, including weak positives.
-        # Each of the 124 all-negative groups represents 27/124 of the old weight.
+        bearing, nonpositive = expand_weights(positive_expand)
         history = ~b["state_item_mask"].all(dim=1)
         path = b["operation"] == OPS.index("RETRIEVE_EXPAND")
         negative = (gold <= 0).reshape(-1, 3).all(1).repeat_interleave(3)
-        scale = torch.where(negative, EXPAND_NEGATIVE_WEIGHT, 1.)
-        weight = torch.where(history & path, 1.5 * scale, 1.)
+        scale = torch.where(negative, nonpositive, bearing)
+        weight = torch.where(history & path, scale, 1.)
         per_row = (F.smooth_l1_loss(delta, gold, beta=.1, reduction="none")
                    + .15 * F.binary_cross_entropy_with_logits(4 * pred["utility_logit"], b["label"], reduction="none")
                    + .2 * (pred["factor_scores"] - b["factor_targets"]).square().mean(1)
@@ -322,6 +322,7 @@ def fit(train, dev, args, device, *, review=None):
     torch.manual_seed(args.seed)
     head_arm = getattr(args, "v17", None)
     equal_expand = getattr(args, "equal_expand", False)
+    positive_expand = getattr(args, "positive_expand", False)
     config = dict(input_dim=train.input_dim, hidden_dim=args.hidden_dim, num_heads=args.heads,
                   comparison="field", structural_dim=len(FEATURES),
                   relation_state_count=len(RELATIONS), cue_relation_state_count=None,
@@ -344,7 +345,8 @@ def fit(train, dev, args, device, *, review=None):
         starts = mix = None
         if arm != "baseline":
             starts, mix = epoch_groups(train.records, args.seed, epoch, control=arm == "resample",
-                                       rewrite=arm == "rewrite", equal_expand=equal_expand)
+                                       rewrite=arm == "rewrite", equal_expand=equal_expand,
+                                       positive_expand=positive_expand)
         seen = 0
         loader = batches(train, args.batch_size, args.seed + epoch, starts=starts)
         pair_steps = defaultdict(list)
@@ -361,7 +363,8 @@ def fit(train, dev, args, device, *, review=None):
             b = move_batch(raw, device)
             opt.zero_grad(set_to_none=True)
             pred = forward_batch(model, b)
-            loss = objective(pred, b, use_v15=use_v15, equal_expand=equal_expand)
+            loss = objective(pred, b, use_v15=use_v15, equal_expand=equal_expand,
+                             positive_expand=positive_expand)
             if use_margin:
                 mask = [case in critical for case in raw["case_id"]]
                 margin_count += sum(mask)
@@ -402,7 +405,10 @@ def fit(train, dev, args, device, *, review=None):
                 key = decision["key"]
                 metadata.update(selection=decision, slice_checks_pass=decision["passed"])
                 if head_arm:
-                    metadata.update(v17=head_arm, history_sha256=HISTORY_SHA, equal_expand=equal_expand)
+                    metadata.update(v17=head_arm, history_sha256=HISTORY_SHA,
+                                    equal_expand=equal_expand or positive_expand, positive_expand=positive_expand)
+                    if positive_expand:
+                        metadata["supplement_sha256"] = v17.SUPPLEMENT_SHA
                 else:
                     metadata.update(v15=True)
                 report.update(metadata)
@@ -447,7 +453,9 @@ def main():
     versions.add_argument("--v14", choices=("A", "B", "C"), help="Reviewed rewrite-only ablation")
     versions.add_argument("--v15", action="store_true", help="v1.4-A plus relation, ranking and EXPAND losses")
     versions.add_argument("--v17", choices=tuple(v17.HEADS), help="Utility inputs with pre-round path evidence")
-    p.add_argument("--equal-expand", action="store_true", help="1:1 history to initial EXPAND fit triples")
+    schedule = p.add_mutually_exclusive_group()
+    schedule.add_argument("--equal-expand", action="store_true", help="1:1 on the original fit pool")
+    schedule.add_argument("--positive-expand", action="store_true", help="1:1 including reviewed fit additions")
     p.add_argument("--data", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--holdout", choices=(*CONVERSATIONS, "none"), default="conv-47")
@@ -460,8 +468,8 @@ def main():
     p.add_argument("--heads", type=int, default=6)
     p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
     args = p.parse_args()
-    if args.equal_expand and not args.v17:
-        p.error("--equal-expand requires --v17")
+    if (args.equal_expand or args.positive_expand) and not args.v17:
+        p.error("EXPAND schedules require --v17")
     reviewed = bool(args.v14 or args.v15 or args.v17)
     if reviewed and args.arm != "rewrite":
         p.error("--v14, --v15 and --v17 require --arm rewrite")
@@ -490,7 +498,7 @@ def main():
         if args.v15:
             root = OUT.parent / "retrieve_v1_5"
         if args.v17:
-            root = OUT.parent / ("retrieve_v1_7_equal" if args.equal_expand else "retrieve_v1_7") / args.v17
+            root = OUT.parent / v17.run_name(args.equal_expand, args.positive_expand) / args.v17
         args.output = root / f"{args.holdout}_seed{args.seed}"
     rows = load_release(args.data, args.arm)
     review = None
@@ -504,6 +512,10 @@ def main():
         restored = v17.restore_content_paths(rows, load_release(history_path, "history"))
         if restored != {"fit": 2259, "internal": 75}:
             raise ValueError(f"Unexpected CONTENT history coverage: {restored}")
+        if args.positive_expand:
+            # Append only after resolving v1.4 review IDs and joining the two frozen base releases.
+            supplement = args.data.parent.parent / "expand_positive_v1/fit.semantic.jsonl.gz"
+            rows.extend(v17.load_supplement(supplement, rows))
     records, texts = prepare(rows, rewrite_only=args.arm == "rewrite", content_paths=bool(args.v17))
     training = [r for r in records if r["sample_id"] != args.holdout]
     validation = [r for r in records if r["sample_id"] == args.holdout]
@@ -512,10 +524,12 @@ def main():
                    internal_validation=Counter(r["sample_id"] for r in validation),
                    options=vars(args) | {"output": str(args.output), "data": str(args.data)})
     if balanced:
-        if len(training) != (7446 if args.arm == "resample" else 11301) or len(validation) != 1374:
+        expected = 7446 if args.arm == "resample" else 11301
+        if len(training) != expected + (105 if args.positive_expand else 0) or len(validation) != 1374:
             raise ValueError("Unexpected internal split")
         _, mix = epoch_groups(training, args.seed, 1, control=args.arm == "resample",
-                              rewrite=args.arm == "rewrite", equal_expand=args.equal_expand)
+                              rewrite=args.arm == "rewrite", equal_expand=args.equal_expand,
+                              positive_expand=args.positive_expand)
         summary.update(arm=args.arm, epoch_1=mix, pool_groups=len(training)//3,
                        fit_pool=summary.pop("train"))
     if reviewed:
@@ -531,9 +545,12 @@ def main():
         summary["v17"] = dict(arm=args.v17, utility_inputs=v17.HEADS[args.v17],
                               loss="v1.4-A", selection="v1.5", content_paths=restored,
                               history_sha256=HISTORY_SHA, history_path=str(history_path))
-        if args.equal_expand:
+        if args.positive_expand:
+            summary["v17"].update(supplement_sha256=v17.SUPPLEMENT_SHA, supplement_path=str(supplement))
+        if args.equal_expand or args.positive_expand:
+            bearing, nonpositive = expand_weights(args.positive_expand)
             summary["v17"]["history_expand_group_weights"] = dict(
-                all_nonpositive=1.5 * EXPAND_NEGATIVE_WEIGHT, positive_bearing=1.5)
+                all_nonpositive=nonpositive, positive_bearing=bearing)
     print(json.dumps(summary), flush=True)
     if args.check_only:
         return

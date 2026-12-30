@@ -214,11 +214,13 @@ def batches(data, batch_size, seed=None, *, starts=None):
     return DataLoader(data, batch_sampler=blocks, collate_fn=collate_lifecycle)
 
 
-def objective(pred, b, *, use_v15=False, equal_expand=False, positive_expand=False):
+def objective(pred, b, *, use_v15=False, equal_expand=False, positive_expand=False, miss_ratio=1):
     # Continuous pair gaps also handle all-negative and multi-positive groups.
     delta, gold = pred["delta_utility"], b["delta_target"]
     err = (delta - gold).reshape(-1, 3)
     gaps = err[:, :, None] - err[:, None, :]
+    if miss_ratio != 1 and (not positive_expand or miss_ratio not in (2, 3)):
+        raise ValueError("Miss ablation requires the supplemented EXPAND schedule and ratio 1, 2 or 3")
     if equal_expand or positive_expand:
         if use_v15:
             raise ValueError("Equal EXPAND uses the v1.7 objective")
@@ -229,7 +231,14 @@ def objective(pred, b, *, use_v15=False, equal_expand=False, positive_expand=Fal
         negative = (gold <= 0).reshape(-1, 3).all(1).repeat_interleave(3)
         scale = torch.where(negative, nonpositive, bearing)
         weight = torch.where(history & path, scale, 1.)
-        per_row = (F.smooth_l1_loss(delta, gold, beta=.1, reduction="none")
+        regression = F.smooth_l1_loss(delta, gold, beta=.1, reduction="none")
+        if miss_ratio > 1:
+            # Only the error beyond the SKIP boundary is charged extra. The
+            # loss is continuous at zero, with the miss-side gradient at ties.
+            at_zero = F.smooth_l1_loss(torch.zeros_like(delta), gold, beta=.1, reduction="none")
+            missed = path & (gold > 0) & (delta <= 0)
+            regression = regression + (miss_ratio - 1) * torch.where(missed, regression - at_zero, 0.)
+        per_row = (regression
                    + .15 * F.binary_cross_entropy_with_logits(4 * pred["utility_logit"], b["label"], reduction="none")
                    + .2 * (pred["factor_scores"] - b["factor_targets"]).square().mean(1)
                    + .1 * F.cross_entropy(pred["relation_logits"], b["relation_state_target"], reduction="none")
@@ -323,6 +332,7 @@ def fit(train, dev, args, device, *, review=None):
     head_arm = getattr(args, "v17", None)
     equal_expand = getattr(args, "equal_expand", False)
     positive_expand = getattr(args, "positive_expand", False)
+    miss_ratio = getattr(args, "miss_ratio", 1)
     config = dict(input_dim=train.input_dim, hidden_dim=args.hidden_dim, num_heads=args.heads,
                   comparison="field", structural_dim=len(FEATURES),
                   relation_state_count=len(RELATIONS), cue_relation_state_count=None,
@@ -364,7 +374,7 @@ def fit(train, dev, args, device, *, review=None):
             opt.zero_grad(set_to_none=True)
             pred = forward_batch(model, b)
             loss = objective(pred, b, use_v15=use_v15, equal_expand=equal_expand,
-                             positive_expand=positive_expand)
+                             positive_expand=positive_expand, miss_ratio=miss_ratio)
             if use_margin:
                 mask = [case in critical for case in raw["case_id"]]
                 margin_count += sum(mask)
@@ -409,6 +419,7 @@ def fit(train, dev, args, device, *, review=None):
                                     equal_expand=equal_expand or positive_expand, positive_expand=positive_expand)
                     if positive_expand:
                         metadata["supplement_sha256"] = v17.SUPPLEMENT_SHA
+                        metadata["miss_ratio"] = miss_ratio
                 else:
                     metadata.update(v15=True)
                 report.update(metadata)
@@ -456,6 +467,8 @@ def main():
     schedule = p.add_mutually_exclusive_group()
     schedule.add_argument("--equal-expand", action="store_true", help="1:1 on the original fit pool")
     schedule.add_argument("--positive-expand", action="store_true", help="1:1 including reviewed fit additions")
+    p.add_argument("--miss-ratio", type=int, choices=(1, 2, 3), default=1,
+                   help="Multiplier for the EXPAND regression gradient on missed positive paths")
     p.add_argument("--data", type=Path)
     p.add_argument("--output", type=Path)
     p.add_argument("--holdout", choices=(*CONVERSATIONS, "none"), default="conv-47")
@@ -468,6 +481,8 @@ def main():
     p.add_argument("--heads", type=int, default=6)
     p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
     args = p.parse_args()
+    if args.miss_ratio > 1 and (args.v17 != "A" or not args.positive_expand):
+        p.error("--miss-ratio 2/3 requires --v17 A --positive-expand")
     if (args.equal_expand or args.positive_expand) and not args.v17:
         p.error("EXPAND schedules require --v17")
     reviewed = bool(args.v14 or args.v15 or args.v17)
@@ -499,6 +514,8 @@ def main():
             root = OUT.parent / "retrieve_v1_5"
         if args.v17:
             root = OUT.parent / v17.run_name(args.equal_expand, args.positive_expand) / args.v17
+            if args.miss_ratio > 1:
+                root = OUT.parent / "retrieve_v1_7_miss" / f"ratio_{args.miss_ratio}"
         args.output = root / f"{args.holdout}_seed{args.seed}"
     rows = load_release(args.data, args.arm)
     review = None
@@ -546,7 +563,8 @@ def main():
                               loss="v1.4-A", selection="v1.5", content_paths=restored,
                               history_sha256=HISTORY_SHA, history_path=str(history_path))
         if args.positive_expand:
-            summary["v17"].update(supplement_sha256=v17.SUPPLEMENT_SHA, supplement_path=str(supplement))
+            summary["v17"].update(supplement_sha256=v17.SUPPLEMENT_SHA, supplement_path=str(supplement),
+                                  miss_ratio=args.miss_ratio)
         if args.equal_expand or args.positive_expand:
             bearing, nonpositive = expand_weights(args.positive_expand)
             summary["v17"]["history_expand_group_weights"] = dict(

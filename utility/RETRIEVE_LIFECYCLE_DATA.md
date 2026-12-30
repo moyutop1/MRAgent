@@ -1,5 +1,28 @@
 # RETRIEVE v1 配对数据
 
+## EXPAND 漏选代价消融
+
+在 AutoDL 仓库根目录执行。沿用下文的 v1.7 三个数据文件和
+`data/utility/retrieve_lifecycle/expand_positive_v1/fit.semantic.jsonl.gz`。
+`--miss-ablation` 自带正例补充和历史、无历史 1∶1 采样，单独使用该选项。
+
+```bash
+git pull --ff-only origin main &&
+/root/miniconda3/envs/mra/bin/python -m utility.run_retrieve_v17 --miss-ablation --check-only &&
+/root/miniconda3/envs/mra/bin/python -m utility.run_retrieve_v17 --miss-ablation --seed 7 --epochs 16
+```
+
+三组固定 v1.7-A。A、B、C 的漏选回归梯度分别为基线的 1、2、3 倍。
+对有历史和无历史 EXPAND，真实 Delta 为正且预测值小于等于零时，
+将预测值相对零点多出的 Smooth L1 损失乘以对应倍数。零点处损失连续，
+恰好等于零按漏选计算梯度。其余回归项、分类、组内差分、辅助监督、
+复核边距、CONTENT 目标和选轮规则不变。验证仍按同一 3∶1 损失检查四项。
+
+下载 `result/utility/retrieve_v1_7_miss/conv-47_seed7.results.zip`。
+在 `epoch_comparison.csv` 中核对 `arm`、`head`、`miss_ratio`，
+比较两类 EXPAND 的漏选数、关键漏选数、正效用保留率、错误放行数及
+相对全部放行的损失。检查 CONTENT 是否退化。
+
 ## 新增历史 EXPAND 正例
 
 在原 v1.7 的三个本地文件之外，另上传

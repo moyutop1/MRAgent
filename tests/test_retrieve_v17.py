@@ -14,7 +14,7 @@ from utility import train_retrieve_v1 as tr
 from utility.build_expand_balance import Graph, candidates
 from utility.build_expand_positive import replay
 from utility.retrieve_v17 import HEADS, restore_content_paths
-from utility.run_retrieve_v17 import package
+from utility.run_retrieve_v17 import experiments, package
 
 
 def examples():
@@ -135,6 +135,30 @@ class RetrieveV17Test(unittest.TestCase):
             expected[3:6] = base[3:6] * tr.expand_weights(True)[0 if positive else 1]
             torch.testing.assert_close(grad.abs(), expected)
 
+    def test_miss_penalty_is_continuous_and_only_changes_missed_expand_gradients(self):
+        batch = next(iter(tr.batches(data(), 12)))
+        # Initial and historical EXPAND, then both CONTENT states. Include a tie,
+        # a weak miss, correct positives and false admits.
+        delta = torch.tensor([-.2, .05, .1, 0., -.04, -.2] + [-.2, 0., .2]*2, requires_grad=True)
+        def result(ratio):
+            pred = dict(delta_utility=delta, utility_logit=torch.zeros(12),
+                        factor_scores=torch.zeros(12, 7), relation_logits=torch.zeros(12, 6))
+            loss = tr.objective(pred, batch, positive_expand=True, miss_ratio=ratio)
+            return loss.detach(), torch.autograd.grad(loss, delta)[0]
+
+        base, gradient = result(1)
+        weight = tr.expand_weights(True)[0]
+        expected = torch.zeros(12)
+        expected[0] = -1 / 12
+        expected[3:5] = -weight / 12
+        for ratio in (2, 3):
+            loss, grad = result(ratio)
+            torch.testing.assert_close(grad-gradient, (ratio-1)*expected)
+            self.assertAlmostEqual((loss-base).item(), (ratio-1)*(.2 + .04*weight)/12, places=6)
+        with torch.no_grad():
+            delta[[0, 4]] = 0.
+        torch.testing.assert_close(result(1)[0], result(3)[0])
+
     def test_history_join_and_binding(self):
         rows, old = examples()
         self.assertEqual(restore_content_paths(rows, old), {"fit": 3})
@@ -177,14 +201,23 @@ class RetrieveV17Test(unittest.TestCase):
                 torch.testing.assert_close(model.utility_head(features).squeeze(-1), pred["utility_logit"])
 
     def test_training_and_zip(self):
+        self._training_and_zip(False)
+
+    def test_miss_training_and_zip(self):
+        self.assertEqual(experiments(True), {"A": ("A", 1), "B": ("A", 2), "C": ("A", 3)})
+        self._training_and_zip(True)
+
+    def _training_and_zip(self, miss_ablation):
         ds = data()
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "conv-47_seed7"
-            for arm, mode in HEADS.items():
+            for arm, (head, ratio) in experiments(miss_ablation).items():
+                mode = HEADS[head]
                 folder = root / arm
                 folder.mkdir(parents=True)
                 args = SimpleNamespace(seed=7, epochs=2, batch_size=12, output=folder, lr=1e-4,
-                                       hidden_dim=12, heads=3, arm="rewrite", v17=arm, holdout="conv-47")
+                                       hidden_dim=12, heads=3, arm="rewrite", v17=head, holdout="conv-47",
+                                       positive_expand=miss_ablation, miss_ratio=ratio)
                 with patch.object(tr, "epoch_groups", return_value=([0, 3, 6, 9], {"fit_rows": 12})):
                     tr.fit(ds, ds, args, "cpu", review=(set(), {}))
                 checkpoint = torch.load(folder/"model.best_internal.pt", map_location="cpu", weights_only=True)
@@ -195,13 +228,20 @@ class RetrieveV17Test(unittest.TestCase):
                 self.assertEqual(stats["overall"], json.loads((folder/"validation_metrics.json").read_text())["overall"])
                 self.assertAlmostEqual(sum(rows[0]["relation_probabilities"].values()), 1., places=5)
                 self.assertEqual(len((folder/"epoch_predictions.jsonl").read_text().splitlines()), 24)
-                tr.dump(folder/"run.json", dict(v17=dict(utility_inputs=mode, history_sha256="h"),
+                config = dict(utility_inputs=mode, history_sha256="h")
+                if miss_ablation:
+                    config.update(supplement_sha256=tr.v17.SUPPLEMENT_SHA, miss_ratio=ratio)
+                    self.assertEqual(checkpoint["miss_ratio"], ratio)
+                tr.dump(folder/"run.json", dict(v17=config,
                                                 options=dict(seed=7, epochs=2), data_sha256="d",
                                                 snapshot="bge", review={}))
                 (folder/"train.log").touch()
-            with zipfile.ZipFile(package(root, 7, 2)) as z:
+            with zipfile.ZipFile(package(root, 7, 2, miss_ablation=miss_ablation)) as z:
                 self.assertIsNone(z.testzip())
                 self.assertFalse(any(f.endswith(".pt") for f in z.namelist()))
                 rows = list(csv.DictReader(z.read("epoch_comparison.csv").decode("utf-8-sig").splitlines()))
                 self.assertEqual(len(rows), 3 * 2 * 6)
                 self.assertEqual(sum(r["selected"] == "True" for r in rows), 3 * 6)
+                if miss_ablation:
+                    self.assertEqual({(r["arm"], r["head"], r["miss_ratio"]) for r in rows},
+                                     {("A", "A", "1"), ("B", "A", "2"), ("C", "A", "3")})

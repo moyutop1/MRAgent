@@ -1,4 +1,4 @@
-"""Run matched RETRIEVE head experiments and pack their internal diagnostics."""
+"""Run matched RETRIEVE head or EXPAND miss-cost experiments and pack their diagnostics."""
 import argparse
 import csv
 import json
@@ -8,7 +8,7 @@ import subprocess
 import sys
 import zipfile
 
-from utility.retrieve_v17 import HEADS, run_name
+from utility.retrieve_v17 import HEADS, SUPPLEMENT_SHA, run_name
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "result/utility/retrieve_v1_7"
@@ -23,20 +23,32 @@ def passed(m):
             and m["regret_3_to_1"] < m["admit_all_regret"])
 
 
-def package(root, seed, epochs):
+def experiments(miss_ablation):
+    if miss_ablation:
+        return {"A": ("A", 1), "B": ("A", 2), "C": ("A", 3)}
+    return {arm: (arm, 1) for arm in HEADS}
+
+
+def package(root, seed, epochs, *, miss_ablation=False):
     rows = []
     reference = None
-    for arm, mode in HEADS.items():
+    plan = experiments(miss_ablation)
+    for arm, (head, ratio) in plan.items():
         folder = root / arm
         run = json.loads((folder / "run.json").read_text(encoding="utf8"))
         selected = json.loads((folder / "validation_metrics.json").read_text(encoding="utf8"))
         history = [json.loads(line) for line in
                    (folder / "history.jsonl").read_text(encoding="utf8").splitlines()]
-        if (run["v17"]["utility_inputs"] != mode or run["options"]["seed"] != seed
-                or run["options"]["epochs"] != epochs or selected["v17"] != arm
+        if (run["v17"]["utility_inputs"] != HEADS[head] or run["options"]["seed"] != seed
+                or run["options"]["epochs"] != epochs or selected["v17"] != head
                 or [h["epoch"] for h in history] != list(range(1, epochs + 1))
                 or min(history, key=lambda h: h["selection"]["key"])["epoch"] != selected["epoch"]):
             raise ValueError(f"Incomplete or mismatched experiment: {folder}")
+        if miss_ablation and (run["v17"].get("supplement_sha256") != SUPPLEMENT_SHA
+                or run["v17"].get("miss_ratio") != ratio
+                or any(h.get("miss_ratio") != ratio or h.get("v17") != head
+                       or h.get("supplement_sha256") != SUPPLEMENT_SHA for h in [selected, *history])):
+            raise ValueError(f"Wrong EXPAND miss ablation: {folder}")
         signature = (run["data_sha256"], run["v17"]["history_sha256"], run["snapshot"],
                      run["v17"].get("supplement_sha256"), run["v17"].get("history_expand_group_weights"),
                      run["review"], [h["training_mix"] for h in history])
@@ -51,7 +63,7 @@ def package(root, seed, epochs):
             for s in ["overall", "history", *SLICES]:
                 m = stats[s]
                 rows.append(dict(
-                    arm=arm, epoch=h["epoch"], selected=h["epoch"] == selected["epoch"],
+                    arm=arm, head=head, miss_ratio=ratio, epoch=h["epoch"], selected=h["epoch"] == selected["epoch"],
                     passed_slices=n_pass, scope=s, scope_pass=passed(m),
                     **{k: m[k] for k in ("n", "positives", "false_skip",
                        "false_admit", "critical_count", "critical_missed", "critical_recall",
@@ -59,7 +71,8 @@ def package(root, seed, epochs):
                        "rank_accuracy", "relation_accuracy", "relation_sign_disagreements")},
                     admitted=m["selected"], critical_mae=m["critical"]["mae"],
                     nonpositive_mae=m["nonpositive"]["mae"]))
-        print(arm, "epoch", selected["epoch"], "four slices passed:", selected["slice_checks_pass"])
+        label = f"{arm} (head {head}, miss {ratio}:1)" if miss_ablation else arm
+        print(label, "epoch", selected["epoch"], "four slices passed:", selected["slice_checks_pass"])
     summary = root / "epoch_comparison.csv"
     with summary.open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -69,7 +82,7 @@ def package(root, seed, epochs):
     tmp = archive.with_suffix(".tmp")
     with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.write(summary, summary.name)
-        for arm in HEADS:
+        for arm in plan:
             for filename in FILES:
                 z.write(root / arm / filename, f"{arm}/{filename}")
     tmp.replace(archive)
@@ -86,30 +99,38 @@ def main():
     schedule = parser.add_mutually_exclusive_group()
     schedule.add_argument("--equal-expand", action="store_true", help="Use the original pool at 1:1")
     schedule.add_argument("--positive-expand", action="store_true", help="Add reviewed EXPAND groups at 1:1")
+    schedule.add_argument("--miss-ablation", action="store_true",
+                          help="Fix head A, include reviewed EXPAND groups and compare miss ratios 1, 2, 3")
     args = parser.parse_args()
-    default_root = OUT.with_name(run_name(args.equal_expand, args.positive_expand))
+    name = "retrieve_v1_7_miss" if args.miss_ablation else run_name(args.equal_expand, args.positive_expand)
+    default_root = OUT.with_name(name)
     root = (args.output_root or default_root).resolve() / f"conv-47_seed{args.seed}"
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
     cmd = [sys.executable, "-u", "-m", "utility.train_retrieve_v1", "--arm", "rewrite",
            "--seed", str(args.seed), "--epochs", str(args.epochs), "--holdout", "conv-47"]
     if args.equal_expand:
         cmd.append("--equal-expand")
-    if args.positive_expand:
+    if args.positive_expand or args.miss_ablation:
         cmd.append("--positive-expand")
+    plan = experiments(args.miss_ablation)
     if args.check_only:
-        # The data and train/holdout partition are identical for all three arms.
-        subprocess.run(cmd + ["--v17", "A", "--check-only"], cwd=ROOT, env=env, check=True)
+        # Validate the common split once and exercise the non-default ratio guard.
+        print("Experiment arms (head, miss ratio):", plan, flush=True)
+        sample = "C" if args.miss_ablation else "A"
+        head, ratio = plan[sample]
+        subprocess.run(cmd + ["--v17", head, "--miss-ratio", str(ratio), "--output", str(root / sample),
+                              "--check-only"], cwd=ROOT, env=env, check=True)
         return
     if root.exists() or root.with_suffix(".results.zip").exists():
         parser.error(f"Run exists: {root}. Choose a fresh --output-root.")
-    for arm in HEADS:
+    for arm, (head, ratio) in plan.items():
         folder = root / arm
-        print(f"Starting v1.7 {arm}: {HEADS[arm]}", flush=True)
+        print(f"Starting {arm}: v1.7 head {head} ({HEADS[head]}), EXPAND miss {ratio}:1", flush=True)
         # The trainer owns the empty run directory. Keep its log outside until done.
         root.mkdir(parents=True, exist_ok=True)
         log = root / f"{arm}.log"
         with log.open("x", encoding="utf8") as f, subprocess.Popen(
-                cmd + ["--v17", arm, "--output", str(folder)], cwd=ROOT, env=env,
+                cmd + ["--v17", head, "--miss-ratio", str(ratio), "--output", str(folder)], cwd=ROOT, env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
             for line in proc.stdout:
                 print(line, end="", flush=True)
@@ -118,7 +139,7 @@ def main():
             if proc.wait():
                 raise SystemExit(f"{arm} failed. See {log}")
         log.replace(folder / "train.log")
-    package(root, args.seed, args.epochs)
+    package(root, args.seed, args.epochs, miss_ablation=args.miss_ablation)
 
 
 if __name__ == "__main__":

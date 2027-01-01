@@ -1,5 +1,36 @@
 # RETRIEVE v1 配对数据
 
+## 指代修订对照实验（冻结 v1.7 标签）
+
+本轮只诊断 CONTENT 文本及可见历史变化对 RETRIEVE 的影响。训练时在内存中
+按 group_id 和 option 对齐上一轮数据，保留 11,511 条原目标、采样和损失。
+训练输入有 4,546 条变化。每轮用原版 conv-47 的 1,374 条选轮，并对修订版
+同批候选单独评估，后者有 275 条输入变化。两版沿用原标签。新语境可能改变
+真实边际效用，结果不能用于正式验收或替代重新标注。未运行动态多轮检索。
+
+使用上轮已完成 --miss-ablation --balanced-content 的 AutoDL 仓库和 mra 环境。
+保留 semantic_v1_3 的训练文件及 reviewed_pairs_v14.json、history_v1_2 的训练文件、
+expand_positive_v1 和 content_balance_v1 的 fit.semantic.jsonl.gz。只需新增
+data/utility/retrieve_lifecycle/references_v1/ 下的 fit.inputs.jsonl.gz 和
+internal.inputs.jsonl.gz。保持压缩字节原样。脚本会校验文件与样本身份、时间、
+历史路径和分组。已同步本次代码后，在仓库根目录执行以下命令。
+
+```bash
+set -euo pipefail
+PY=/root/miniconda3/envs/mra/bin/python
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+args=(--miss-ablation --balanced-content --reference-replay --seed 7 --epochs 16)
+"$PY" -u -m utility.run_retrieve_v17 "${args[@]}" --check-only
+"$PY" -u -m utility.run_retrieve_v17 "${args[@]}"
+"$PY" -m zipfile -t result/utility/retrieve_v1_7_refs/conv-47_seed7.results.zip
+```
+
+只下载 `result/utility/retrieve_v1_7_refs/conv-47_seed7.results.zip`。
+epoch_comparison.csv 的 view 列区分 original 和 revised，selected 均指原版选中轮次。
+每组 epoch_predictions.jsonl 给出原版逐轮预测，reference_epoch_predictions.jsonl
+给出修订版逐轮预测。history.jsonl 同时记录两版。权重保存在各组目录，未打包。
+重复实验请使用新的 --output-root，避免覆盖已存在的结果。
+
 ## 历史 CONTENT 补充与等量采样
 
 沿用下节漏选实验的所有数据，另将本地

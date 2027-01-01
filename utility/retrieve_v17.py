@@ -14,6 +14,58 @@ HEADS = {
 }
 SUPPLEMENT_SHA = "44550da6300371fa4941bbba2fb5c513b4efd31e8ead2c333e19964e4afa15dc"
 CONTENT_SHA = "c4bfa7eed47dda59fccd0a014c912b776155ddb7c349fd916f63e83c4cf60ee0"
+REFERENCE_SHA = {
+    "fit": "f4532ce2562ce3654871bc6c7676dd8425272452774e70365084b74f6c00dc79",
+    "internal": "5694deb8bec127cac94acb24134d7e08b1b7572114afabdf52018f1d60e53264",
+}
+
+
+def replay_inputs(rows, inputs):
+    """Join unlabelled text edits in memory. Keep the original group order and targets."""
+    by_id = {(r["group_id"], r["option"]): r for r in inputs}
+    if len(by_id) != len(inputs) or len(inputs) != len(rows):
+        raise ValueError("Repeated or missing reference inputs")
+
+    def without_text(x):
+        def strip(item):
+            return dict(item, content=None) if "content" in item else item
+        return dict(x, candidate=strip(x["candidate"]),
+                    visible_evidence=[strip(e) for e in x["visible_evidence"]])
+
+    result = []
+    for original in rows:
+        key = (original["group_id"], original["option"])
+        update = by_id.pop(key, None)
+        if (update is None or "judgment" in update
+                or dict(update, inputs=original["inputs"], judgment=original["judgment"]) != original
+                or without_text(original["inputs"]) != without_text(update["inputs"])):
+            raise ValueError(f"Unexpected reference input drift at {key}")
+        result.append(dict(original, inputs=update["inputs"]))
+    for start in range(0, len(result), 3):
+        group = result[start:start + 3]
+        state = group[0]["inputs"]
+        if (len({json.dumps(r["inputs"]["candidate"], sort_keys=True) for r in group}) != 3
+                or any(r["inputs"] != dict(state, candidate=r["inputs"]["candidate"]) for r in group)):
+            raise ValueError("Inconsistent reference triple")
+    return result
+
+
+def load_reference_replay(folder, rows):
+    """Use repaired fit inputs and a second, non-selecting internal view."""
+    splits = {}
+    counts = {}
+    for part, sha in REFERENCE_SHA.items():
+        path = folder / (part + ".inputs.jsonl.gz")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+            raise ValueError(f"Unexpected reference inputs: {path}")
+        original = [r for r in rows if (r["sample_id"] == "conv-47") == (part == "internal")]
+        splits[part] = replay_inputs(original, read_jsonl(path))
+        counts[part] = sum(r["inputs"] != s["inputs"] for r, s in zip(original, splits[part]))
+    if counts != {"fit": 4546, "internal": 275}:
+        raise ValueError(f"Unexpected changed cases: {counts}")
+    return splits["fit"], splits["internal"], dict(
+        inputs_sha256=REFERENCE_SHA, changed=counts, targets="frozen_v17_content",
+        selection="original_conv-47", diagnostic_only=True)
 
 
 def run_name(equal_expand, positive_expand):

@@ -333,7 +333,7 @@ def dump(path, obj):
     path.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n", encoding="utf8")
 
 
-def fit(train, dev, args, device, *, review=None):
+def fit(train, dev, args, device, *, review=None, reference_dev=None):
     torch.manual_seed(args.seed)
     head_arm = getattr(args, "v17", None)
     equal_expand = getattr(args, "equal_expand", False)
@@ -436,6 +436,20 @@ def fit(train, dev, args, device, *, review=None):
                 with (folder/"epoch_predictions.jsonl").open("a", encoding="utf8") as f:
                     for row in predictions:
                         f.write(json.dumps(dict(epoch=epoch, **row), allow_nan=False) + "\n")
+                if reference_dev is not None:
+                    # DataLoader advances the CPU RNG. Keep this diagnostic out of
+                    # the training trajectory and the original four-slice selector.
+                    with torch.random.fork_rng(devices=[]):
+                        ref_stats, ref_rows = evaluate(model, reference_dev, args.batch_size,
+                                                       device, use_v17=True)
+                    if ([r["case_id"] for r in ref_rows] != [r["case_id"] for r in predictions]):
+                        raise ValueError("Reference validation cases out of order")
+                    report["reference_validation"] = ref_stats
+                    metadata["reference_replay"] = dict(inputs_sha256=v17.REFERENCE_SHA,
+                                                        targets="frozen_v17_content", diagnostic_only=True)
+                    with (folder/"reference_epoch_predictions.jsonl").open("a", encoding="utf8") as f:
+                        for row in ref_rows:
+                            f.write(json.dumps(dict(epoch=epoch, **row), allow_nan=False) + "\n")
             elif variant:
                 key = hp.selection_key(stats, OPS)
                 report["slice_checks_pass"] = not key[0]
@@ -477,6 +491,8 @@ def main():
     schedule.add_argument("--equal-expand", action="store_true", help="1:1 on the original fit pool")
     schedule.add_argument("--positive-expand", action="store_true", help="1:1 including reviewed fit additions")
     p.add_argument("--balanced-content", action="store_true", help="Use 453:453 CONTENT groups with reviewed history")
+    p.add_argument("--reference-replay", action="store_true",
+                   help="Diagnostic only: revised fit text with frozen targets and paired dev inputs")
     p.add_argument("--miss-ratio", type=int, choices=(1, 2, 3), default=1,
                    help="Multiplier for the EXPAND regression gradient on missed positive paths")
     p.add_argument("--data", type=Path)
@@ -491,6 +507,8 @@ def main():
     p.add_argument("--heads", type=int, default=6)
     p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
     args = p.parse_args()
+    if args.reference_replay and (args.v17 != "A" or not args.balanced_content):
+        p.error("--reference-replay requires --v17 A --positive-expand --balanced-content")
     if args.balanced_content and not args.positive_expand:
         p.error("--balanced-content requires --positive-expand")
     if args.miss_ratio > 1 and (args.v17 != "A" or not args.positive_expand):
@@ -530,6 +548,8 @@ def main():
                 root = OUT.parent / "retrieve_v1_7_miss" / f"ratio_{args.miss_ratio}"
             if args.balanced_content:
                 root = OUT.parent / "retrieve_v1_7_content" / args.v17 / f"ratio_{args.miss_ratio}"
+            if args.reference_replay:
+                root = OUT.parent / "retrieve_v1_7_refs" / args.v17 / f"ratio_{args.miss_ratio}"
         args.output = root / f"{args.holdout}_seed{args.seed}"
     rows = load_release(args.data, args.arm)
     review = None
@@ -550,13 +570,22 @@ def main():
         if args.balanced_content:
             content_file = args.data.parent.parent / "content_balance_v1/fit.semantic.jsonl.gz"
             rows.extend(v17.load_supplement(content_file, rows, content=True))
-    records, texts = prepare(rows, rewrite_only=args.arm == "rewrite", content_paths=bool(args.v17))
+    secondary = []
+    if args.reference_replay:
+        revised_fit, secondary, replay_info = v17.load_reference_replay(
+            args.data.parent.parent / "references_v1", rows)
+        rows = revised_fit + [r for r in rows if r["sample_id"] == args.holdout]
+    records, texts = prepare(rows + secondary, rewrite_only=args.arm == "rewrite", content_paths=bool(args.v17))
+    reference_records = records[len(rows):]
+    records = records[:len(rows)]
     training = [r for r in records if r["sample_id"] != args.holdout]
     validation = [r for r in records if r["sample_id"] == args.holdout]
     summary = dict(data_sha256=RELEASES[args.arm][1], snapshot=str(SNAPSHOT), unique_texts=len(texts),
                    train=Counter(r["sample_id"] for r in training),
                    internal_validation=Counter(r["sample_id"] for r in validation),
                    options=vars(args) | {"output": str(args.output), "data": str(args.data)})
+    if args.reference_replay:
+        summary["reference_replay"] = replay_info
     if balanced:
         expected = 7446 if args.arm == "resample" else 11301
         expected += 105 * (int(args.positive_expand) + int(args.balanced_content))
@@ -606,7 +635,8 @@ def main():
     torch.cuda.empty_cache()
     train = dataset(training, emb)
     dev = dataset(validation, emb) if validation else None
-    fit(train, dev, args, torch.device("cuda"), review=review)
+    reference_dev = dataset(reference_records, emb) if reference_records else None
+    fit(train, dev, args, torch.device("cuda"), review=review, reference_dev=reference_dev)
     print("Completed:", args.output, flush=True)
 
 

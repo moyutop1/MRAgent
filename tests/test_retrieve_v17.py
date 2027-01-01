@@ -50,6 +50,25 @@ def data():
 
 
 class RetrieveV17Test(unittest.TestCase):
+    def test_reference_join_keeps_pinned_targets_order_and_state(self):
+        rows, old = examples()
+        restore_content_paths(rows, old)
+        inputs = copy.deepcopy(rows)
+        for row in inputs:
+            del row["judgment"]
+        inputs[-1]["inputs"]["candidate"]["content"] = "Ada recommended Book 2."
+        joined = tr.v17.replay_inputs(rows, list(reversed(inputs)))
+        self.assertIs(joined[-1]["judgment"], rows[-1]["judgment"])
+        self.assertEqual(joined[-1]["inputs"], inputs[-1]["inputs"])
+        self.assertEqual(rows[-1]["inputs"]["candidate"]["content"], "Book 2")
+        for change in (dict(judgment={}), dict(sample_id="conv-47"),
+                       dict(inputs=dict(inputs[-1]["inputs"], explored_paths=[]))):
+            with self.assertRaises(ValueError):
+                tr.v17.replay_inputs(rows, inputs[:-1] + [dict(inputs[-1], **change)])
+        inputs[-1]["inputs"]["visible_evidence"][0]["content"] = "different history"
+        with self.assertRaisesRegex(ValueError, "triple"):
+            tr.v17.replay_inputs(rows, inputs)
+
     def test_content_observation_and_supplement(self):
         graph = Graph({f"D1:1-{i}": dict(id=f"D1:1-{i}", origin="D1:1", text=f"part {i}",
                                          tag="Book", cues=["Ada"]) for i in (1, 2)})
@@ -236,8 +255,12 @@ class RetrieveV17Test(unittest.TestCase):
         self.assertEqual(experiments(True), {"A": ("A", 1), "B": ("A", 2), "C": ("A", 3)})
         self._training_and_zip(True)
 
-    def _training_and_zip(self, miss_ablation):
+    def test_reference_training_and_zip(self):
+        self._training_and_zip(True, reference_replay=True)
+
+    def _training_and_zip(self, miss_ablation, reference_replay=False):
         ds = data()
+        secondary = data() if reference_replay else None
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "conv-47_seed7"
             for arm, (head, ratio) in experiments(miss_ablation).items():
@@ -246,9 +269,10 @@ class RetrieveV17Test(unittest.TestCase):
                 folder.mkdir(parents=True)
                 args = SimpleNamespace(seed=7, epochs=2, batch_size=12, output=folder, lr=1e-4,
                                        hidden_dim=12, heads=3, arm="rewrite", v17=head, holdout="conv-47",
-                                       positive_expand=miss_ablation, miss_ratio=ratio)
+                                       positive_expand=miss_ablation, miss_ratio=ratio,
+                                       balanced_content=reference_replay)
                 with patch.object(tr, "epoch_groups", return_value=([0, 3, 6, 9], {"fit_rows": 12})):
-                    tr.fit(ds, ds, args, "cpu", review=(set(), {}))
+                    tr.fit(ds, ds, args, "cpu", review=(set(), {}), reference_dev=secondary)
                 checkpoint = torch.load(folder/"model.best_internal.pt", map_location="cpu", weights_only=True)
                 model = tr.LifecycleUtilityModel(**checkpoint["config"])
                 model.load_state_dict(checkpoint["model_state_dict"])
@@ -261,14 +285,25 @@ class RetrieveV17Test(unittest.TestCase):
                 if miss_ablation:
                     config.update(supplement_sha256=tr.v17.SUPPLEMENT_SHA, miss_ratio=ratio)
                     self.assertEqual(checkpoint["miss_ratio"], ratio)
-                tr.dump(folder/"run.json", dict(v17=config,
+                replay_info = {}
+                if reference_replay:
+                    replay_info["reference_replay"] = dict(inputs_sha256=tr.v17.REFERENCE_SHA)
+                    self.assertTrue(checkpoint["reference_replay"]["diagnostic_only"])
+                tr.dump(folder/"run.json", dict(v17=config, **replay_info,
                                                 options=dict(seed=7, epochs=2), data_sha256="d",
                                                 snapshot="bge", review={}))
                 (folder/"train.log").touch()
-            with zipfile.ZipFile(package(root, 7, 2, miss_ablation=miss_ablation)) as z:
+            with zipfile.ZipFile(package(root, 7, 2, miss_ablation=miss_ablation,
+                                         reference_replay=reference_replay)) as z:
                 self.assertIsNone(z.testzip())
                 self.assertFalse(any(f.endswith(".pt") for f in z.namelist()))
                 rows = list(csv.DictReader(z.read("epoch_comparison.csv").decode("utf-8-sig").splitlines()))
+                if reference_replay:
+                    self.assertEqual(len(rows), 3 * 2 * 6 * 2)
+                    self.assertEqual({r["view"] for r in rows}, {"original", "revised"})
+                    for arm in "ABC":
+                        self.assertEqual(len(z.read(f"{arm}/reference_epoch_predictions.jsonl").splitlines()), 24)
+                    rows = [r for r in rows if r["view"] == "original"]
                 self.assertEqual(len(rows), 3 * 2 * 6)
                 self.assertEqual(sum(r["selected"] == "True" for r in rows), 3 * 6)
                 if miss_ablation:

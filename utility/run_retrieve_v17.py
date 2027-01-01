@@ -8,7 +8,7 @@ import subprocess
 import sys
 import zipfile
 
-from utility.retrieve_v17 import HEADS, SUPPLEMENT_SHA, run_name
+from utility.retrieve_v17 import HEADS, REFERENCE_SHA, SUPPLEMENT_SHA, run_name
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "result/utility/retrieve_v1_7"
@@ -29,7 +29,7 @@ def experiments(miss_ablation):
     return {arm: (arm, 1) for arm in HEADS}
 
 
-def package(root, seed, epochs, *, miss_ablation=False):
+def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False):
     rows = []
     reference = None
     plan = experiments(miss_ablation)
@@ -39,6 +39,16 @@ def package(root, seed, epochs, *, miss_ablation=False):
         selected = json.loads((folder / "validation_metrics.json").read_text(encoding="utf8"))
         history = [json.loads(line) for line in
                    (folder / "history.jsonl").read_text(encoding="utf8").splitlines()]
+        if reference_replay:
+            if (run.get("reference_replay", {}).get("inputs_sha256") != REFERENCE_SHA
+                    or not selected.get("reference_replay", {}).get("diagnostic_only")
+                    or any("reference_validation" not in h for h in history)):
+                raise ValueError(f"Missing reference diagnostics: {folder}")
+            expected = sum(h["internal_validation"]["overall"]["n"] for h in history)
+            for name in ("epoch_predictions.jsonl", "reference_epoch_predictions.jsonl"):
+                with (folder / name).open(encoding="utf8") as f:
+                    if sum(1 for _ in f) != expected:
+                        raise ValueError(f"Incomplete predictions: {folder / name}")
         if (run["v17"]["utility_inputs"] != HEADS[head] or run["options"]["seed"] != seed
                 or run["options"]["epochs"] != epochs or selected["v17"] != head
                 or [h["epoch"] for h in history] != list(range(1, epochs + 1))
@@ -52,19 +62,24 @@ def package(root, seed, epochs, *, miss_ablation=False):
         signature = (run["data_sha256"], run["v17"]["history_sha256"], run["snapshot"],
                      run["v17"].get("supplement_sha256"), run["v17"].get("history_expand_group_weights"),
                      run["v17"].get("content_sha256"), run["v17"].get("history_content_group_weights"),
-                     run["review"], [h["training_mix"] for h in history])
+                     run.get("reference_replay"), run["review"], [h["training_mix"] for h in history])
         if reference is not None and signature != reference:
             raise ValueError("Data, snapshot or training mix differs across arms")
         reference = signature
         for h in history:
-            stats = h["internal_validation"]
-            n_pass = sum(passed(stats[s]) for s in SLICES)
-            if (n_pass == 4) != h["slice_checks_pass"]:
+            primary = h["internal_validation"]
+            if all(passed(primary[s]) for s in SLICES) != h["slice_checks_pass"]:
                 raise ValueError("Inconsistent four-slice verdict")
-            for s in ["overall", "history", *SLICES]:
+            views = {"original": primary}
+            if reference_replay:
+                views["revised"] = h["reference_validation"]
+            for view, s in ((v, k) for v in views for k in ["overall", "history", *SLICES]):
+                stats = views[view]
+                n_pass = sum(passed(stats[k]) for k in SLICES)
                 m = stats[s]
                 rows.append(dict(
                     arm=arm, head=head, miss_ratio=ratio, epoch=h["epoch"], selected=h["epoch"] == selected["epoch"],
+                    **({"view": view} if reference_replay else {}),
                     passed_slices=n_pass, scope=s, scope_pass=passed(m),
                     **{k: m[k] for k in ("n", "positives", "false_skip",
                        "false_admit", "critical_count", "critical_missed", "critical_recall",
@@ -84,7 +99,7 @@ def package(root, seed, epochs, *, miss_ablation=False):
     with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.write(summary, summary.name)
         for arm in plan:
-            for filename in FILES:
+            for filename in FILES + (("reference_epoch_predictions.jsonl",) if reference_replay else ()):
                 z.write(root / arm / filename, f"{arm}/{filename}")
     tmp.replace(archive)
     print("Download", archive)
@@ -104,12 +119,18 @@ def main():
                           help="Fix head A, include reviewed EXPAND groups and compare miss ratios 1, 2, 3")
     parser.add_argument("--balanced-content", action="store_true",
                         help="Add reviewed CONTENT and balance both routes in the miss ablation")
+    parser.add_argument("--reference-replay", action="store_true",
+                        help="Fixed-target diagnostic on edited fit text. Select on original conv-47 only.")
     args = parser.parse_args()
+    if args.reference_replay and not args.balanced_content:
+        parser.error("--reference-replay requires --miss-ablation --balanced-content")
     if args.balanced_content and not args.miss_ablation:
         parser.error("--balanced-content requires --miss-ablation")
     name = "retrieve_v1_7_miss" if args.miss_ablation else run_name(args.equal_expand, args.positive_expand)
     if args.balanced_content:
         name = "retrieve_v1_7_content"
+    if args.reference_replay:
+        name = "retrieve_v1_7_refs"
     default_root = OUT.with_name(name)
     root = (args.output_root or default_root).resolve() / f"conv-47_seed{args.seed}"
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
@@ -121,6 +142,8 @@ def main():
         cmd.append("--positive-expand")
     if args.balanced_content:
         cmd.append("--balanced-content")
+    if args.reference_replay:
+        cmd.append("--reference-replay")
     plan = experiments(args.miss_ablation)
     if args.check_only:
         # Validate the common split once and exercise the non-default ratio guard.
@@ -148,7 +171,8 @@ def main():
             if proc.wait():
                 raise SystemExit(f"{arm} failed. See {log}")
         log.replace(folder / "train.log")
-    package(root, args.seed, args.epochs, miss_ablation=args.miss_ablation)
+    package(root, args.seed, args.epochs, miss_ablation=args.miss_ablation,
+            reference_replay=args.reference_replay)
 
 
 if __name__ == "__main__":

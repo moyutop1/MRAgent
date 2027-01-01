@@ -15,7 +15,7 @@ from utility.build_content_balance import observations
 from utility.build_expand_balance import Graph, candidates
 from utility.build_expand_positive import replay
 from utility.retrieve_v17 import HEADS, restore_content_paths
-from utility.run_retrieve_v17 import experiments, package
+from utility.run_retrieve_v17 import experiments, package, unified_experiments
 
 
 def examples():
@@ -50,6 +50,83 @@ def data():
 
 
 class RetrieveV17Test(unittest.TestCase):
+    def test_unified_misses_both_operations_initial_and_history(self):
+        batch = next(iter(tr.batches(data(), 12)))
+        delta = torch.tensor([-.2, .05, .1, 0., -.04, -.2] * 2, requires_grad=True)
+
+        def result(ratio):
+            pred = dict(delta_utility=delta, utility_logit=torch.zeros(12),
+                        factor_scores=torch.zeros(12, 7), relation_logits=torch.zeros(12, 6))
+            loss = tr.objective(pred, batch, positive_expand=True, balanced_content=True,
+                                miss_ratio=ratio, penalize_content=True)
+            return loss.detach(), torch.autograd.grad(loss, delta)[0]
+
+        base, grad = result(1)
+        penalized, grad2 = result(2)
+        expected = torch.zeros(12)
+        expected[[0, 6]] = -1 / 12
+        expected[3:5] = -tr.expand_weights(True)[0] / 12
+        expected[9:11] = -tr.content_weights()[0] / 12
+        torch.testing.assert_close(grad2 - grad, expected)
+        self.assertGreater(penalized, base)
+        with torch.no_grad():
+            delta[[0, 4, 6, 10]] = 0.
+        torch.testing.assert_close(result(1)[0], result(2)[0])
+
+    def test_retrieve_warm_start_and_package(self):
+        ds = data()
+        config = dict(input_dim=22, hidden_dim=12, num_heads=3, comparison="field", structural_dim=8,
+                      relation_state_count=6, cue_relation_state_count=None)
+        model = tr.LifecycleUtilityModel(**config)
+        ck = dict(config=model.checkpoint_config(), model_state_dict=model.state_dict(),
+                  features=tr.FEATURES, operations=tr.OPS, factors=tr.FACTOR_NAMES, relations=tr.RELATIONS,
+                  snapshot=str(tr.SNAPSHOT), epoch=6, holdout="conv-47", arm="rewrite", v17="A",
+                  review_sha256=tr.hp.INDEX_SHA, source_sha256=tr.REWRITE_SHA, history_sha256=tr.HISTORY_SHA)
+        with TemporaryDirectory() as tmp, patch.dict(tr.v18.WRITE_CONFIG, config):
+            src = Path(tmp) / "source.pt"
+            for bad in [dict(holdout="none"), dict(snapshot="other"), dict(v18={}),
+                        dict(operations=tr.OPS[::-1]), dict(v17="B")]:
+                torch.save(dict(ck, **bad), src)
+                with self.assertRaises(ValueError):
+                    tr.load_retrieve(src)
+            torch.save(ck, src)
+            state, meta = tr.load_retrieve(src)
+            for key, value in model.state_dict().items():
+                torch.testing.assert_close(value, state[key])
+            root = Path(tmp) / "conv-47_seed7"
+            for arm, (head, ratio) in unified_experiments(False).items():
+                folder = root / arm
+                folder.mkdir(parents=True)
+                info = dict(meta, arm=arm, mode="full", miss_scope="both", miss_ratio=ratio,
+                            subquery_rows=87, subquery_sha256=tr.v18.SUBQUERY_SHA)
+                args = SimpleNamespace(seed=7, epochs=1, batch_size=12, output=folder, lr=1e-4,
+                                       hidden_dim=12, heads=3, arm="rewrite", v17=head, holdout="conv-47",
+                                       positive_expand=True, miss_ratio=ratio, v19_retrieve=str(src),
+                                       balanced_content=True)
+                with patch.object(tr, "epoch_groups", return_value=([0, 3, 6, 9], {"fit_rows": 12})):
+                    tr.fit(ds, ds, args, "cpu", review=(set(), {}), reference_dev=ds, transfer=(state, info))
+                out = torch.load(folder / "model.best_internal.pt", map_location="cpu", weights_only=True)
+                self.assertEqual(out["v19"], info)
+                self.assertNotIn("v18", out)
+                # Simulate the production schedule count for the archive guard.
+                history = folder / "history.jsonl"
+                row = json.loads(history.read_text())
+                row["training_mix"]["fit_rows"] = 4551
+                history.write_text(json.dumps(row))
+                tr.dump(folder / "run.json", dict(v19=info, options=dict(seed=7, epochs=1),
+                        v17=dict(utility_inputs="latent_factors", history_sha256="h", miss_ratio=ratio),
+                        reference_replay=dict(inputs_sha256=tr.v17.REFERENCE_SHA),
+                        data_sha256="d", snapshot="bge", review={}))
+                (folder / "train.log").touch()
+            with zipfile.ZipFile(package(root, 7, 1, reference_replay=True, unified=True)) as z:
+                rows = list(csv.DictReader(z.read("epoch_comparison.csv").decode("utf-8-sig").splitlines()))
+                self.assertEqual({r["arm"] for r in rows}, {"R1", "R2"})
+                self.assertEqual(len(rows), 24)
+                for r in rows:
+                    self.assertEqual(r["miss_scope"], "both")
+                    self.assertEqual(float(r["false_drop_rate"]), int(r["false_skip"]) / int(r["positives"]))
+                self.assertFalse(any(name.endswith(".pt") for name in z.namelist()))
+
     def test_reference_join_keeps_pinned_targets_order_and_state(self):
         rows, old = examples()
         restore_content_paths(rows, old)

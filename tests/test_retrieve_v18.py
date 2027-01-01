@@ -50,6 +50,23 @@ class TransferTests(unittest.TestCase):
         self.assertIn("--v18-write", cmd)
         self.assertIn("--reference-replay", cmd)
 
+    def test_unified_launcher_checks_each_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp) / name for name in ("retrieve.pt", "write.pt")]
+            for path in paths:
+                path.touch()
+            argv = ["run", "--v19", "--check-only", "--retrieve-checkpoint", str(paths[0]),
+                    "--write-control", "--write-checkpoint", str(paths[1])]
+            with patch.object(sys, "argv", argv), patch.object(runner.subprocess, "run") as run:
+                runner.main()
+            self.assertEqual(run.call_count, 2)
+            for call, flag, path in zip(run.call_args_list, ("--v19-retrieve", "--v19-write"), paths):
+                cmd = call.args[0]
+                self.assertEqual(cmd[cmd.index(flag) + 1], str(path.resolve()))
+                self.assertEqual(cmd[cmd.index("--miss-ratio") + 1], "2")
+                self.assertIn("--reference-replay", cmd)
+                self.assertIn("--balanced-content", cmd)
+
     def test_transfer(self):
         source = v18.LifecycleUtilityModel(**v18.WRITE_CONFIG)
         ck = dict(config=source.checkpoint_config(), model_state=source.state_dict(),

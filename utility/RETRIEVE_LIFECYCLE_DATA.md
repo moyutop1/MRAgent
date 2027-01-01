@@ -1,5 +1,53 @@
 # RETRIEVE v1 配对数据
 
+## v1.9 旧 RETRIEVE 权重与两种操作的漏选代价
+
+沿用 v1.8 的 4,551 条每轮采样、子问题、原版选轮、修订版诊断和三轮检索。
+固定 Δ > 0 放行。初始和带历史的 EXPAND 与 CONTENT 使用相同的漏选倍率。
+当金标 g > 0 且预测 d ≤ 0 时，在原 Smooth L1 回归项上增加
+`(倍率 − 1) × (L(d, g) − L(0, g))`。零点损失连续，取漏选侧梯度。
+倍率只作用于漏选回归梯度，其他损失与 3∶1 评估代价保持原样。
+
+| 组 | 初始化 | EXPAND / CONTENT 漏选倍率 |
+|---|---|---|
+| R1 | v1.7 refs A 的完整 RETRIEVE 权重 | 1 / 1 |
+| R2 | 与 R1 相同的权重 | 2 / 2 |
+| W2（可选） | 与 v1.8 B 相同的 WRITE v9 初始化 | 2 / 2 |
+
+默认读取 AutoDL 上的 `result/utility/retrieve_v1_7_refs/conv-47_seed7/A/model.best_internal.pt`。
+该次选中第 6 轮。用 `--retrieve-checkpoint /实际路径/model.best_internal.pt` 可指定其他
+保留 conv-47、使用 latent_factors 头的兼容 v1.7 检查点。先校验模型结构、数据版本、
+BGE 快照与字段顺序。记录原轮次和权重 SHA256，载入全部层并重新创建 AdamW。
+原文件只读。下载的 results.zip 不含权重。若默认路径缺失，可在 AutoDL 仓库根目录
+运行 `find result/utility -path '*/retrieve_v1_7*/conv-47_seed*/model.best_internal.pt'` 查找。
+
+在已训练 v1.8 B 的 AutoDL 仓库执行。默认运行 R1、R2。如需 W2，运行前在
+`args` 中追加 `--write-control`，WRITE 权重已移动时再追加 `--write-checkpoint` 和路径。
+
+```bash
+set -euo pipefail
+cd /root/autodl-tmp/MRAgent
+git pull --ff-only origin main
+PY=/root/miniconda3/envs/mra/bin/python
+args=(--v19 --seed 7 --epochs 16)
+"$PY" -u -m utility.run_retrieve_v17 "${args[@]}" --check-only
+"$PY" -u -m utility.run_retrieve_v17 "${args[@]}"
+"$PY" -m zipfile -t result/utility/retrieve_v1_9/conv-47_seed7.results.zip
+```
+
+下载 `result/utility/retrieve_v1_9/conv-47_seed7.results.zip`。重跑需另选 `--output-root`。
+比较 R1 与 R2 估计漏选惩罚的影响，比较 R2 与 W2 观察初始化差异。旧模型已接受过
+RETRIEVE 训练，二者训练经历不同。conv-47 只作内部开发。检查 epoch_comparison.csv
+中的 false_drop_rate（false_skip / positives）、误放、关键漏选、正效用保留和四切片
+regret。检查点被选中不表示达标。要诊断实际三轮检索，另行执行以下命令，按需替换组名。
+
+```bash
+arm=R2
+out=result/utility/retrieve_v1_9/conv-47_seed7/$arm
+"$PY" -u -m utility.retrieve_loop --planner-dir "${PLANNER_DIR:?set PLANNER_DIR}" \
+  --checkpoint "$out/model.best_internal.pt" --output "$out/rounds.jsonl"
+```
+
 ## v1.8 B 组全参数微调
 
 只运行 B。以 WRITE v9 的 `B_full_seed7/model.best_development.pt` 第 6 轮为起点。

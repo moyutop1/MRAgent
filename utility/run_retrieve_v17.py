@@ -29,10 +29,21 @@ def experiments(miss_ablation):
     return {arm: (arm, 1) for arm in HEADS}
 
 
-def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False, transfer=False):
+def unified_experiments(write_control):
+    plan = {"R1": ("A", 1), "R2": ("A", 2)}
+    if write_control:
+        plan["W2"] = ("A", 2)
+    return plan
+
+
+def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False, transfer=False,
+            unified=False, write_control=False):
     rows = []
     reference = None
     plan = {"B": ("A", 1)} if transfer else experiments(miss_ablation)
+    if unified:
+        plan = unified_experiments(write_control)
+    retrieve_sha = None
     for arm, (head, ratio) in plan.items():
         folder = root / arm
         run = json.loads((folder / "run.json").read_text(encoding="utf8"))
@@ -46,6 +57,20 @@ def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False, 
                     or any(h["v18"] != init for h in [selected, *history])
                     or any(h["training_mix"]["fit_rows"] != 4551 for h in history)):
                 raise ValueError("Inconsistent B run")
+        if unified:
+            init = run["v19"]
+            if (init["arm"] != arm or init["mode"] != "full" or init["miss_scope"] != "both"
+                    or init["miss_ratio"] != ratio or run["v17"]["miss_ratio"] != ratio
+                    or not reference_replay or init["subquery_rows"] != 87
+                    or any(h["v19"] != init or h["miss_ratio"] != ratio for h in [selected, *history])
+                    or any(h["training_mix"]["fit_rows"] != 4551 for h in history)):
+                raise ValueError(f"Inconsistent v1.9 run: {arm}")
+            if arm.startswith("R"):
+                if retrieve_sha is not None and init["retrieve_sha256"] != retrieve_sha:
+                    raise ValueError("RETRIEVE weights differ across arms")
+                retrieve_sha = init["retrieve_sha256"]
+            elif init["write_epoch"] != 6:
+                raise ValueError("Unexpected WRITE control")
         if reference_replay:
             if (run.get("reference_replay", {}).get("inputs_sha256") != REFERENCE_SHA
                     or not selected.get("reference_replay", {}).get("diagnostic_only")
@@ -69,7 +94,8 @@ def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False, 
         signature = (run["data_sha256"], run["v17"]["history_sha256"], run["snapshot"],
                      run["v17"].get("supplement_sha256"), run["v17"].get("history_expand_group_weights"),
                      run["v17"].get("content_sha256"), run["v17"].get("history_content_group_weights"),
-                     run.get("reference_replay"), run["review"], [h["training_mix"] for h in history])
+                     run.get("reference_replay"), run.get("v19", {}).get("subquery_sha256"),
+                     run["review"], [h["training_mix"] for h in history])
         if reference is not None and signature != reference:
             raise ValueError("Data, snapshot or training mix differs across arms")
         reference = signature
@@ -86,6 +112,8 @@ def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False, 
                 m = stats[s]
                 rows.append(dict(
                     arm=arm, head=head, miss_ratio=ratio, epoch=h["epoch"], selected=h["epoch"] == selected["epoch"],
+                    **(dict(miss_scope="both", false_drop_rate=m["false_skip"] / m["positives"]
+                            if m["positives"] else None) if unified else {}),
                     **({"view": view} if reference_replay else {}),
                     passed_slices=n_pass, scope=s, scope_pass=passed(m),
                     **{k: m[k] for k in ("n", "positives", "false_skip",
@@ -94,7 +122,7 @@ def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False, 
                        "rank_accuracy", "relation_accuracy", "relation_sign_disagreements")},
                     admitted=m["selected"], critical_mae=m["critical"]["mae"],
                     nonpositive_mae=m["nonpositive"]["mae"]))
-        label = f"{arm} (head {head}, miss {ratio}:1)" if miss_ablation else arm
+        label = f"{arm} (head {head}, miss {ratio}:1)" if miss_ablation or unified else arm
         print(label, "epoch", selected["epoch"], "four slices passed:", selected["slice_checks_pass"])
     summary = root / "epoch_comparison.csv"
     with summary.open("w", newline="", encoding="utf-8-sig") as f:
@@ -121,6 +149,9 @@ def main():
     parser.add_argument("--output-root", type=Path)
     schedule = parser.add_mutually_exclusive_group()
     schedule.add_argument("--v18-b", action="store_true", help="WRITE v9 to RETRIEVE full fine-tuning only")
+    schedule.add_argument("--v19", action="store_true", help="Warm-start v1.7, compare 1x/2x on both operations")
+    parser.add_argument("--retrieve-checkpoint", type=Path, help="v1.7 latent_factors model.best_internal.pt")
+    parser.add_argument("--write-control", action="store_true", help="Also run WRITE v9 with 2x on both operations")
     parser.add_argument("--write-checkpoint", type=Path)
     schedule.add_argument("--equal-expand", action="store_true", help="Use the original pool at 1:1")
     schedule.add_argument("--positive-expand", action="store_true", help="Add reviewed EXPAND groups at 1:1")
@@ -131,13 +162,15 @@ def main():
     parser.add_argument("--reference-replay", action="store_true",
                         help="Fixed-target diagnostic on edited fit text. Select on original conv-47 only.")
     args = parser.parse_args()
-    if args.write_checkpoint and not args.v18_b:
-        parser.error("--write-checkpoint requires --v18-b")
-    if args.v18_b:
+    if (args.retrieve_checkpoint or args.write_control) and not args.v19:
+        parser.error("--retrieve-checkpoint and --write-control require --v19")
+    if args.write_checkpoint and not (args.v18_b or args.write_control):
+        parser.error("--write-checkpoint requires --v18-b or --v19 --write-control")
+    if args.v18_b or args.v19:
         args.balanced_content = args.reference_replay = True
     if args.reference_replay and not args.balanced_content:
         parser.error("--reference-replay requires --miss-ablation --balanced-content")
-    if args.balanced_content and not (args.miss_ablation or args.v18_b):
+    if args.balanced_content and not (args.miss_ablation or args.v18_b or args.v19):
         parser.error("--balanced-content requires --miss-ablation")
     name = "retrieve_v1_7_miss" if args.miss_ablation else run_name(args.equal_expand, args.positive_expand)
     if args.balanced_content:
@@ -146,6 +179,8 @@ def main():
         name = "retrieve_v1_7_refs"
     if args.v18_b:
         name = "retrieve_v1_8"
+    if args.v19:
+        name = "retrieve_v1_9"
     default_root = OUT.with_name(name)
     root = (args.output_root or default_root).resolve() / f"conv-47_seed{args.seed}"
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
@@ -153,35 +188,51 @@ def main():
            "--seed", str(args.seed), "--epochs", str(args.epochs), "--holdout", "conv-47"]
     if args.equal_expand:
         cmd.append("--equal-expand")
-    if args.positive_expand or args.miss_ablation or args.v18_b:
+    if args.positive_expand or args.miss_ablation or args.v18_b or args.v19:
         cmd.append("--positive-expand")
     if args.balanced_content:
         cmd.append("--balanced-content")
     if args.reference_replay:
         cmd.append("--reference-replay")
     plan = experiments(args.miss_ablation)
+    source = args.write_checkpoint or ROOT / "result/utility/write_v9/B_full_seed7/model.best_development.pt"
+    inputs = {}
     if args.v18_b:
-        source = args.write_checkpoint or ROOT / "result/utility/write_v9/B_full_seed7/model.best_development.pt"
         cmd.extend(["--v18-write", str(source.resolve())])
         plan = {"B": ("A", 1)}
+    if args.v19:
+        plan = unified_experiments(args.write_control)
+        prior = args.retrieve_checkpoint or OUT.parent / "retrieve_v1_7_refs/conv-47_seed7/A/model.best_internal.pt"
+        inputs = {arm: (["--v19-retrieve", str(prior.resolve())] if arm.startswith("R") else
+                        ["--v19-write", str(source.resolve())]) for arm in plan}
+        for flag, path in inputs.values():
+            if not Path(path).is_file():
+                option = "--retrieve-checkpoint" if flag == "--v19-retrieve" else "--write-checkpoint"
+                parser.error(f"Missing {path}. Specify {option} with the original AutoDL .pt file.")
+
+    def command(arm):
+        head, ratio = plan[arm]
+        return cmd + inputs.get(arm, []) + ["--v17", head, "--miss-ratio", str(ratio), "--output", str(root / arm)]
+
     if args.check_only:
         # Validate the common split once and exercise the non-default ratio guard.
         print("Experiment arms (head, miss ratio):", plan, flush=True)
         sample = "B" if args.v18_b else "C" if args.miss_ablation else "A"
-        head, ratio = plan[sample]
-        subprocess.run(cmd + ["--v17", head, "--miss-ratio", str(ratio), "--output", str(root / sample),
-                              "--check-only"], cwd=ROOT, env=env, check=True)
+        checks = (["R2", "W2"] if args.write_control else ["R2"]) if args.v19 else [sample]
+        for arm in checks:
+            subprocess.run(command(arm) + ["--check-only"], cwd=ROOT, env=env, check=True)
         return
     if root.exists() or root.with_suffix(".results.zip").exists():
         parser.error(f"Run exists: {root}. Choose a fresh --output-root.")
     for arm, (head, ratio) in plan.items():
         folder = root / arm
-        print(f"Starting {arm}: v1.7 head {head} ({HEADS[head]}), EXPAND miss {ratio}:1", flush=True)
+        scope = "EXPAND + CONTENT" if args.v19 else "EXPAND"
+        print(f"Starting {arm}: v1.7 head {head} ({HEADS[head]}), {scope} miss {ratio}:1", flush=True)
         # The trainer owns the empty run directory. Keep its log outside until done.
         root.mkdir(parents=True, exist_ok=True)
         log = root / f"{arm}.log"
         with log.open("x", encoding="utf8") as f, subprocess.Popen(
-                cmd + ["--v17", head, "--miss-ratio", str(ratio), "--output", str(folder)], cwd=ROOT, env=env,
+                command(arm), cwd=ROOT, env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
             for line in proc.stdout:
                 print(line, end="", flush=True)
@@ -191,7 +242,8 @@ def main():
                 raise SystemExit(f"{arm} failed. See {log}")
         log.replace(folder / "train.log")
     package(root, args.seed, args.epochs, miss_ablation=args.miss_ablation,
-            reference_replay=args.reference_replay, transfer=args.v18_b)
+            reference_replay=args.reference_replay, transfer=args.v18_b, unified=args.v19,
+            write_control=args.write_control)
 
 
 if __name__ == "__main__":

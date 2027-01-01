@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 import hashlib
+import io
 import json
 import math
 import os
@@ -46,6 +47,33 @@ RELATIONS = ("direct", "partial", "bridge", "redundant", "off_target", "unsuppor
 CONVERSATIONS = ("conv-26", "conv-30", "conv-41", "conv-43", "conv-44", "conv-47")
 FEATURES = ("question_tag", "question_focus", "question_source", "source_focus",
             "question_best_cue", "focus_visible", "tag_explored", "question_visible")
+
+
+def load_retrieve(path):
+    """Warm-start all layers from a compatible, internally held-out v1.7 model."""
+    raw = Path(path).read_bytes()
+    ck = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+    expected = dict(arm="rewrite", holdout="conv-47", v17="A", source_sha256=REWRITE_SHA,
+                    history_sha256=HISTORY_SHA, review_sha256=hp.INDEX_SHA, snapshot=str(SNAPSHOT),
+                    features=FEATURES, operations=OPS, relations=RELATIONS, factors=FACTOR_NAMES)
+    config = dict(v18.WRITE_CONFIG, structural_dim=len(FEATURES), relation_state_count=len(RELATIONS),
+                  cue_relation_state_count=None, dropout=.1)
+    if (any(ck.get(k) != v for k, v in expected.items()) or ck.get("config") != config
+            or "v18" in ck or "v19" in ck or not isinstance(ck.get("epoch"), int) or ck["epoch"] < 1):
+        raise ValueError("Expected a compatible v1.7 latent_factors checkpoint with conv-47 held out")
+    for key, digest in (("supplement_sha256", v17.SUPPLEMENT_SHA), ("content_sha256", v17.CONTENT_SHA)):
+        if key in ck and ck[key] != digest:
+            raise ValueError(f"Unexpected v1.7 {key}")
+    if "reference_replay" in ck and ck["reference_replay"].get("inputs_sha256") != v17.REFERENCE_SHA:
+        raise ValueError("Unexpected v1.7 reference inputs")
+    state = ck["model_state_dict"]
+    with torch.random.fork_rng(devices=[]):
+        LifecycleUtilityModel(**config).load_state_dict(state, strict=True)
+    if not all(torch.isfinite(v).all() for v in state.values()):
+        raise ValueError("Non-finite RETRIEVE weights")
+    return state, dict(retrieve_sha256=hashlib.sha256(raw).hexdigest(), retrieve_epoch=ck["epoch"],
+                       prior_miss_ratio=ck.get("miss_ratio", 1), prior_refs="reference_replay" in ck,
+                       transferred_parameters=sum(v.numel() for v in state.values()), fresh_modules=[])
 
 
 def load_release(path, arm="baseline"):
@@ -221,7 +249,7 @@ def batches(data, batch_size, seed=None, *, starts=None):
 
 
 def objective(pred, b, *, use_v15=False, equal_expand=False, positive_expand=False, miss_ratio=1,
-              balanced_content=False):
+              balanced_content=False, penalize_content=False):
     # Continuous pair gaps also handle all-negative and multi-positive groups.
     delta, gold = pred["delta_utility"], b["delta_target"]
     err = (delta - gold).reshape(-1, 3)
@@ -248,7 +276,9 @@ def objective(pred, b, *, use_v15=False, equal_expand=False, positive_expand=Fal
             # Only the error beyond the SKIP boundary is charged extra. The
             # loss is continuous at zero, with the miss-side gradient at ties.
             at_zero = F.smooth_l1_loss(torch.zeros_like(delta), gold, beta=.1, reduction="none")
-            missed = path & (gold > 0) & (delta <= 0)
+            missed = (gold > 0) & (delta <= 0)
+            if not penalize_content:  # Historical EXPAND-only ablations.
+                missed = missed & path
             regression = regression + (miss_ratio - 1) * torch.where(missed, regression - at_zero, 0.)
         per_row = (regression
                    + .15 * F.binary_cross_entropy_with_logits(4 * pred["utility_logit"], b["label"], reduction="none")
@@ -346,12 +376,15 @@ def fit(train, dev, args, device, *, review=None, reference_dev=None, transfer=N
     positive_expand = getattr(args, "positive_expand", False)
     balanced_content = getattr(args, "balanced_content", False)
     miss_ratio = getattr(args, "miss_ratio", 1)
+    unified = bool(getattr(args, "v19_retrieve", None) or getattr(args, "v19_write", None))
     config = dict(input_dim=train.input_dim, hidden_dim=args.hidden_dim, num_heads=args.heads,
                   comparison="field", structural_dim=len(FEATURES),
                   relation_state_count=len(RELATIONS), cue_relation_state_count=None,
                   utility_inputs=v17.HEADS[head_arm] if head_arm else "latent_factors")
     model = LifecycleUtilityModel(**config).to(device)
-    if transfer is not None:
+    if getattr(args, "v19_retrieve", None):
+        model.load_state_dict(transfer[0], strict=True)
+    elif transfer is not None:
         v18.initialize(model, transfer[0])
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=.01)
     folder = args.output
@@ -390,7 +423,8 @@ def fit(train, dev, args, device, *, review=None, reference_dev=None, transfer=N
             opt.zero_grad(set_to_none=True)
             pred = forward_batch(model, b)
             loss = objective(pred, b, use_v15=use_v15, equal_expand=equal_expand,
-                             positive_expand=positive_expand, miss_ratio=miss_ratio, balanced_content=balanced_content)
+                             positive_expand=positive_expand, miss_ratio=miss_ratio, balanced_content=balanced_content,
+                             penalize_content=unified)
             if use_margin:
                 mask = [case in critical for case in raw["case_id"]]
                 margin_count += sum(mask)
@@ -419,7 +453,7 @@ def fit(train, dev, args, device, *, review=None, reference_dev=None, transfer=N
             mix["margin_targets"] = margin_count
             if use_margin and margin_count != len(critical):
                 raise ValueError("Reviewed history positives missing from epoch")
-        metadata = {"v18": transfer[1]} if transfer is not None else {}
+        metadata = {"v19" if unified else "v18": transfer[1]} if transfer is not None else {}
         if dev is not None:
             stats, predictions = evaluate(model, dev, args.batch_size, device,
                                           use_v15=use_v15, use_v17=bool(head_arm))
@@ -503,9 +537,12 @@ def main():
     p.add_argument("--reference-replay", action="store_true",
                    help="Diagnostic only: revised fit text with frozen targets and paired dev inputs")
     p.add_argument("--miss-ratio", type=int, choices=(1, 2, 3), default=1,
-                   help="Multiplier for the EXPAND regression gradient on missed positive paths")
+                   help="Missed positive regression multiplier (v1.9 both operations, legacy EXPAND only)")
     p.add_argument("--data", type=Path)
-    p.add_argument("--v18-write", help="B only, initialize all compatible parameters from WRITE v9")
+    init = p.add_mutually_exclusive_group()
+    init.add_argument("--v18-write", help="B only, initialize all compatible parameters from WRITE v9")
+    init.add_argument("--v19-retrieve", help="Full v1.7 RETRIEVE initialization, unified miss penalty")
+    init.add_argument("--v19-write", help="WRITE control with unified miss penalty")
     p.add_argument("--output", type=Path)
     p.add_argument("--holdout", choices=(*CONVERSATIONS, "none"), default="conv-47")
     p.add_argument("--seed", type=int, default=7)
@@ -517,6 +554,10 @@ def main():
     p.add_argument("--heads", type=int, default=6)
     p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
     args = p.parse_args()
+    unified = args.v19_retrieve is not None or args.v19_write is not None
+    if unified and (not (args.v19_retrieve or args.v19_write) or not args.reference_replay
+                    or args.hidden_dim != 384 or args.heads != 6 or args.output is None):
+        p.error("v1.9 requires a checkpoint, --reference-replay, 384/6 and a separate --output")
     if args.v18_write is not None and (not args.v18_write or not args.reference_replay
             or args.miss_ratio != 1 or args.hidden_dim != 384 or args.heads != 6 or args.output is None):
         p.error("B requires --reference-replay, 1x, 384/6 and a separate --output")
@@ -589,8 +630,14 @@ def main():
     if args.reference_replay:
         revised_fit, secondary, replay_info = v17.load_reference_replay(
             args.data.parent.parent / "references_v1", rows)
-        if args.v18_write:
-            transfer = v18.load_write(args.v18_write)
+        if args.v18_write or unified:
+            transfer = (load_retrieve(args.v19_retrieve) if args.v19_retrieve
+                        else v18.load_write(args.v18_write or args.v19_write))
+            if unified:
+                info = transfer[1]
+                info.update(arm=("R" if args.v19_retrieve else "W") + str(args.miss_ratio),
+                            mode="full", miss_scope="both", miss_ratio=args.miss_ratio,
+                            subquery_sha256=v18.SUBQUERY_SHA, subquery_rows=87)
             extra = v18.subqueries(args.data.parent.parent / "v1_8/subqueries.jsonl", revised_fit)
         rows = revised_fit + extra + [r for r in rows if r["sample_id"] == args.holdout]
     records, texts = prepare(rows + secondary, rewrite_only=args.arm == "rewrite", content_paths=bool(args.v17))
@@ -605,7 +652,7 @@ def main():
     if args.reference_replay:
         summary["reference_replay"] = replay_info
     if transfer is not None:
-        summary["v18"] = transfer[1]
+        summary["v19" if unified else "v18"] = transfer[1]
     if balanced:
         expected = 7446 if args.arm == "resample" else 11301
         expected += 105 * (int(args.positive_expand) + int(args.balanced_content))

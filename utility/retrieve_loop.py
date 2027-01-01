@@ -98,10 +98,13 @@ class LocalEvaluator:
 
         self.device = device
         ck = torch.load(checkpoint, weights_only=True, map_location="cpu")
-        if (ck.get("v18", {}).get("arm") != "B" or ck["snapshot"] != str(tr.SNAPSHOT)
+        compatible = (ck.get("v18", {}).get("arm") == "B" or
+                      (ck.get("v19", {}).get("arm") in ("R1", "R2", "W2")
+                       and ck["v19"].get("miss_scope") == "both"))
+        if (not compatible or ck["snapshot"] != str(tr.SNAPSHOT)
                 or ck["features"] != tr.FEATURES or ck["operations"] != tr.OPS
                 or ck["relations"] != tr.RELATIONS or ck["factors"] != tr.FACTOR_NAMES):
-            raise ValueError("Expected a compatible v1.8 B checkpoint")
+            raise ValueError("Expected a compatible v1.8 B or v1.9 checkpoint")
         self.model = tr.LifecycleUtilityModel(**ck["config"])
         self.model.load_state_dict(ck["model_state_dict"])
         self.model.to(device).eval()

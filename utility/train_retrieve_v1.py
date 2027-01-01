@@ -19,6 +19,7 @@ from utility.audit_retrieve_recall import SNAPSHOT
 from utility import retrieve_history_pairs as hp
 from utility import retrieve_v15 as v15
 from utility import retrieve_v17 as v17
+from utility import retrieve_v18 as v18
 from utility.retrieve_positive_mix import content_weights, expand_weights, epoch_groups
 from utility.run_write_v9 import ROOT
 from utility.write_lifecycle_data import FACTOR_NAMES, read_jsonl
@@ -83,7 +84,7 @@ def chunks(text):
         yield text
 
 
-def prepare(rows, *, rewrite_only=False, content_paths=False):
+def prepare(rows, *, rewrite_only=False, content_paths=False, inference=False):
     """Only inputs and the route determine features. Supervision is separate."""
     vocabulary = {}
 
@@ -108,16 +109,21 @@ def prepare(rows, *, rewrite_only=False, content_paths=False):
         when = c.get("time")
         now = temporal_features(when, when)
         question = x["question"]
-        j = row["judgment"]
-        delta = j["delta_utility"]
-        factors = [j["scores"][k] for k in FACTOR_NAMES]
-        if (not -1 <= delta <= 1 or not all(0 <= f <= 1 for f in factors)
-                or j["action"] != (ACTIONS[op] if delta > 0 else "SKIP")):
-            raise ValueError(f"Inconsistent labels: {row['group_id']}")
         rec = dict(case_id=f"{row['group_id']}/{row['option']}", group_id=row["group_id"],
-                   sample_id=row["sample_id"], operation=op, factor_targets=factors,
-                   relation_state_target=RELATIONS.index(j["relation_state"]),
-                   label=int(delta > 0), delta_target=delta, sample_weight=1.0)
+                   sample_id=row["sample_id"], operation=op, sample_weight=1.0)
+        if inference:
+            # The shared collator expects targets. forward_batch never reads them.
+            rec.update(factor_targets=[0.] * len(FACTOR_NAMES), relation_state_target=0,
+                       label=0, delta_target=0.)
+        else:
+            j = row["judgment"]
+            delta = j["delta_utility"]
+            factors = [j["scores"][k] for k in FACTOR_NAMES]
+            if (not -1 <= delta <= 1 or not all(0 <= f <= 1 for f in factors)
+                    or j["action"] != (ACTIONS[op] if delta > 0 else "SKIP")):
+                raise ValueError(f"Inconsistent labels: {row['group_id']}")
+            rec.update(factor_targets=factors, relation_state_target=RELATIONS.index(j["relation_state"]),
+                       label=int(delta > 0), delta_target=delta)
 
         def fields(name, values):
             rec[name + "_indices"] = [index(t) for t, _, _ in values]
@@ -333,7 +339,7 @@ def dump(path, obj):
     path.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n", encoding="utf8")
 
 
-def fit(train, dev, args, device, *, review=None, reference_dev=None):
+def fit(train, dev, args, device, *, review=None, reference_dev=None, transfer=None):
     torch.manual_seed(args.seed)
     head_arm = getattr(args, "v17", None)
     equal_expand = getattr(args, "equal_expand", False)
@@ -345,6 +351,8 @@ def fit(train, dev, args, device, *, review=None, reference_dev=None):
                   relation_state_count=len(RELATIONS), cue_relation_state_count=None,
                   utility_inputs=v17.HEADS[head_arm] if head_arm else "latent_factors")
     model = LifecycleUtilityModel(**config).to(device)
+    if transfer is not None:
+        v18.initialize(model, transfer[0])
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=.01)
     folder = args.output
     arm = getattr(args, "arm", "baseline")
@@ -363,7 +371,8 @@ def fit(train, dev, args, device, *, review=None, reference_dev=None):
         if arm != "baseline":
             starts, mix = epoch_groups(train.records, args.seed, epoch, control=arm == "resample",
                                        rewrite=arm == "rewrite", equal_expand=equal_expand,
-                                       positive_expand=positive_expand, balanced_content=balanced_content)
+                                       positive_expand=positive_expand, balanced_content=balanced_content,
+                                       subqueries=transfer is not None)
         seen = 0
         loader = batches(train, args.batch_size, args.seed + epoch, starts=starts)
         pair_steps = defaultdict(list)
@@ -410,7 +419,7 @@ def fit(train, dev, args, device, *, review=None, reference_dev=None):
             mix["margin_targets"] = margin_count
             if use_margin and margin_count != len(critical):
                 raise ValueError("Reviewed history positives missing from epoch")
-        metadata = {}
+        metadata = {"v18": transfer[1]} if transfer is not None else {}
         if dev is not None:
             stats, predictions = evaluate(model, dev, args.batch_size, device,
                                           use_v15=use_v15, use_v17=bool(head_arm))
@@ -496,6 +505,7 @@ def main():
     p.add_argument("--miss-ratio", type=int, choices=(1, 2, 3), default=1,
                    help="Multiplier for the EXPAND regression gradient on missed positive paths")
     p.add_argument("--data", type=Path)
+    p.add_argument("--v18-write", help="B only, initialize all compatible parameters from WRITE v9")
     p.add_argument("--output", type=Path)
     p.add_argument("--holdout", choices=(*CONVERSATIONS, "none"), default="conv-47")
     p.add_argument("--seed", type=int, default=7)
@@ -507,6 +517,9 @@ def main():
     p.add_argument("--heads", type=int, default=6)
     p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
     args = p.parse_args()
+    if args.v18_write is not None and (not args.v18_write or not args.reference_replay
+            or args.miss_ratio != 1 or args.hidden_dim != 384 or args.heads != 6 or args.output is None):
+        p.error("B requires --reference-replay, 1x, 384/6 and a separate --output")
     if args.reference_replay and (args.v17 != "A" or not args.balanced_content):
         p.error("--reference-replay requires --v17 A --positive-expand --balanced-content")
     if args.balanced_content and not args.positive_expand:
@@ -571,10 +584,15 @@ def main():
             content_file = args.data.parent.parent / "content_balance_v1/fit.semantic.jsonl.gz"
             rows.extend(v17.load_supplement(content_file, rows, content=True))
     secondary = []
+    transfer = None
+    extra = []
     if args.reference_replay:
         revised_fit, secondary, replay_info = v17.load_reference_replay(
             args.data.parent.parent / "references_v1", rows)
-        rows = revised_fit + [r for r in rows if r["sample_id"] == args.holdout]
+        if args.v18_write:
+            transfer = v18.load_write(args.v18_write)
+            extra = v18.subqueries(args.data.parent.parent / "v1_8/subqueries.jsonl", revised_fit)
+        rows = revised_fit + extra + [r for r in rows if r["sample_id"] == args.holdout]
     records, texts = prepare(rows + secondary, rewrite_only=args.arm == "rewrite", content_paths=bool(args.v17))
     reference_records = records[len(rows):]
     records = records[:len(rows)]
@@ -586,14 +604,17 @@ def main():
                    options=vars(args) | {"output": str(args.output), "data": str(args.data)})
     if args.reference_replay:
         summary["reference_replay"] = replay_info
+    if transfer is not None:
+        summary["v18"] = transfer[1]
     if balanced:
         expected = 7446 if args.arm == "resample" else 11301
         expected += 105 * (int(args.positive_expand) + int(args.balanced_content))
-        if len(training) != expected or len(validation) != 1374:
+        if len(training) != expected + len(extra) or len(validation) != 1374:
             raise ValueError("Unexpected internal split")
         _, mix = epoch_groups(training, args.seed, 1, control=args.arm == "resample",
                               rewrite=args.arm == "rewrite", equal_expand=args.equal_expand,
-                              positive_expand=args.positive_expand, balanced_content=args.balanced_content)
+                              positive_expand=args.positive_expand, balanced_content=args.balanced_content,
+                              subqueries=transfer is not None)
         summary.update(arm=args.arm, epoch_1=mix, pool_groups=len(training)//3,
                        fit_pool=summary.pop("train"))
     if reviewed:
@@ -636,7 +657,7 @@ def main():
     train = dataset(training, emb)
     dev = dataset(validation, emb) if validation else None
     reference_dev = dataset(reference_records, emb) if reference_records else None
-    fit(train, dev, args, torch.device("cuda"), review=review, reference_dev=reference_dev)
+    fit(train, dev, args, torch.device("cuda"), review=review, reference_dev=reference_dev, transfer=transfer)
     print("Completed:", args.output, flush=True)
 
 

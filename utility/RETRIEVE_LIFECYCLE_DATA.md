@@ -1,5 +1,56 @@
 # RETRIEVE v1 配对数据
 
+## v1.8 B 组全参数微调
+
+只运行 B。以 WRITE v9 的 `B_full_seed7/model.best_development.pt` 第 6 轮为起点。
+保留原文件，复制兼容参数，重新初始化 RETRIEVE 的六类关系头和八维结构特征投影。
+所有参数交给 AdamW，BGE 仅做特征编码。沿用 v1.7 的 latent_factors 效用头
+（日志中的 head A）和 1 倍 EXPAND 漏选惩罚。启动器检查源模型的结构、训练记录、
+数据划分和 BGE 路径并记录权重 SHA256。源权重缺失或不兼容会停止。
+
+五个训练对话沿用 refs 的 11,511 条数据和原标签。另从第 2、3 轮真实导航意图及
+当时可见的状态整理 20 个独立子问题，按原组和选项对齐 13 组 EXPAND、16 组
+CONTENT。87 个新目标为本地单次语义判断，尚未独立复核。子问题只替换问题字段，
+训练输入不含规划笔记和原问题拼接。每轮在原采样的 4,464 条之外各使用新组一次。
+子问题样本仅占每轮约 1.9%，没有训练规划器。conv-47 已用于 WRITE 训练，
+只作 RETRIEVE 内部开发。沿用原版选轮、修订版诊断。42/48 和 49/50 均不参与。
+
+在已跑过 v1.7 refs 的 AutoDL 仓库保留原数据和 WRITE 权重。上传
+`v1_8_data.zip` 至 `/root/autodl-tmp/`，只含子问题数据和 conv-47 的图与问题。
+如权重移至其他位置，在 args 中加上 `--write-checkpoint` 和实际路径。
+
+```bash
+set -euo pipefail
+cd /root/autodl-tmp/MRAgent
+git pull --ff-only origin main
+PY=/root/miniconda3/envs/mra/bin/python
+"$PY" -m zipfile -e ../v1_8_data.zip .
+args=(--v18-b --seed 7 --epochs 16)
+"$PY" -u -m utility.run_retrieve_v17 "${args[@]}" --check-only
+"$PY" -u -m utility.run_retrieve_v17 "${args[@]}"
+"$PY" -m zipfile -t result/utility/retrieve_v1_8/conv-47_seed7.results.zip
+```
+
+下载 `result/utility/retrieve_v1_8/conv-47_seed7.results.zip`。它包含两种输入的逐轮
+预测与指标。权重留在 `result/utility/retrieve_v1_8/conv-47_seed7/B/model.best_internal.pt`。
+这一步只评估存档决策，不能推断多轮问答效果。
+
+### 单独运行三轮检索
+
+准备带有聊天模板的本地 Transformers 指令模型目录，设置环境变量 `PLANNER_DIR`。
+以下命令使用选中的 B 权重和相同的本地 BGE 快照，离线处理 conv-47 的 150 题。
+
+```bash
+"$PY" -u -m utility.retrieve_loop --planner-dir "${PLANNER_DIR:?set PLANNER_DIR}"
+```
+
+初始问题计入三轮上限。每轮仅用当前问题检索 Top-10 Cue 并给候选打分。
+每次 EXPAND 一个最高正效用路径，再逐个选择最高正效用节点，状态变化后重新打分。
+路径缓存跨轮保留，未选节点可重判。整轮结束后才请规划器基于原目标、问题、
+已选证据和实际展开的路径回答或提出下一问。整轮没有新增证据或达到三轮时不再搜索。
+引用必须属于已选证据。另下载 `result/utility/retrieve_v1_8/conv-47_seed7/B/rounds.jsonl`，
+其中保留检索轨迹与回答，未做答案正确性评判。
+
 ## 指代修订对照实验（冻结 v1.7 标签）
 
 本轮只诊断 CONTENT 文本及可见历史变化对 RETRIEVE 的影响。训练时在内存中

@@ -29,16 +29,23 @@ def experiments(miss_ablation):
     return {arm: (arm, 1) for arm in HEADS}
 
 
-def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False):
+def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False, transfer=False):
     rows = []
     reference = None
-    plan = experiments(miss_ablation)
+    plan = {"B": ("A", 1)} if transfer else experiments(miss_ablation)
     for arm, (head, ratio) in plan.items():
         folder = root / arm
         run = json.loads((folder / "run.json").read_text(encoding="utf8"))
         selected = json.loads((folder / "validation_metrics.json").read_text(encoding="utf8"))
         history = [json.loads(line) for line in
                    (folder / "history.jsonl").read_text(encoding="utf8").splitlines()]
+        if transfer:
+            init = run["v18"]
+            if (init["arm"] != "B" or init["mode"] != "full" or init["write_epoch"] != 6
+                    or not reference_replay or run["v17"]["miss_ratio"] != 1
+                    or any(h["v18"] != init for h in [selected, *history])
+                    or any(h["training_mix"]["fit_rows"] != 4551 for h in history)):
+                raise ValueError("Inconsistent B run")
         if reference_replay:
             if (run.get("reference_replay", {}).get("inputs_sha256") != REFERENCE_SHA
                     or not selected.get("reference_replay", {}).get("diagnostic_only")
@@ -113,6 +120,8 @@ def main():
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--output-root", type=Path)
     schedule = parser.add_mutually_exclusive_group()
+    schedule.add_argument("--v18-b", action="store_true", help="WRITE v9 to RETRIEVE full fine-tuning only")
+    parser.add_argument("--write-checkpoint", type=Path)
     schedule.add_argument("--equal-expand", action="store_true", help="Use the original pool at 1:1")
     schedule.add_argument("--positive-expand", action="store_true", help="Add reviewed EXPAND groups at 1:1")
     schedule.add_argument("--miss-ablation", action="store_true",
@@ -122,15 +131,21 @@ def main():
     parser.add_argument("--reference-replay", action="store_true",
                         help="Fixed-target diagnostic on edited fit text. Select on original conv-47 only.")
     args = parser.parse_args()
+    if args.write_checkpoint and not args.v18_b:
+        parser.error("--write-checkpoint requires --v18-b")
+    if args.v18_b:
+        args.balanced_content = args.reference_replay = True
     if args.reference_replay and not args.balanced_content:
         parser.error("--reference-replay requires --miss-ablation --balanced-content")
-    if args.balanced_content and not args.miss_ablation:
+    if args.balanced_content and not (args.miss_ablation or args.v18_b):
         parser.error("--balanced-content requires --miss-ablation")
     name = "retrieve_v1_7_miss" if args.miss_ablation else run_name(args.equal_expand, args.positive_expand)
     if args.balanced_content:
         name = "retrieve_v1_7_content"
     if args.reference_replay:
         name = "retrieve_v1_7_refs"
+    if args.v18_b:
+        name = "retrieve_v1_8"
     default_root = OUT.with_name(name)
     root = (args.output_root or default_root).resolve() / f"conv-47_seed{args.seed}"
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
@@ -138,17 +153,21 @@ def main():
            "--seed", str(args.seed), "--epochs", str(args.epochs), "--holdout", "conv-47"]
     if args.equal_expand:
         cmd.append("--equal-expand")
-    if args.positive_expand or args.miss_ablation:
+    if args.positive_expand or args.miss_ablation or args.v18_b:
         cmd.append("--positive-expand")
     if args.balanced_content:
         cmd.append("--balanced-content")
     if args.reference_replay:
         cmd.append("--reference-replay")
     plan = experiments(args.miss_ablation)
+    if args.v18_b:
+        source = args.write_checkpoint or ROOT / "result/utility/write_v9/B_full_seed7/model.best_development.pt"
+        cmd.extend(["--v18-write", str(source.resolve())])
+        plan = {"B": ("A", 1)}
     if args.check_only:
         # Validate the common split once and exercise the non-default ratio guard.
         print("Experiment arms (head, miss ratio):", plan, flush=True)
-        sample = "C" if args.miss_ablation else "A"
+        sample = "B" if args.v18_b else "C" if args.miss_ablation else "A"
         head, ratio = plan[sample]
         subprocess.run(cmd + ["--v17", head, "--miss-ratio", str(ratio), "--output", str(root / sample),
                               "--check-only"], cwd=ROOT, env=env, check=True)
@@ -172,7 +191,7 @@ def main():
                 raise SystemExit(f"{arm} failed. See {log}")
         log.replace(folder / "train.log")
     package(root, args.seed, args.epochs, miss_ablation=args.miss_ablation,
-            reference_replay=args.reference_replay)
+            reference_replay=args.reference_replay, transfer=args.v18_b)
 
 
 if __name__ == "__main__":

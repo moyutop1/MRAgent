@@ -47,7 +47,7 @@ def content_weights():
 
 
 def epoch_groups(records, seed, epoch, control=False, *, rewrite=False, equal_expand=False,
-                 positive_expand=False, balanced_content=False):
+                 positive_expand=False, balanced_content=False, subqueries=False):
     if control and rewrite:
         raise ValueError('Resampling is only defined for the v1.1 control')
     plan = REWRITE_QUOTAS if rewrite else QUOTAS
@@ -62,6 +62,7 @@ def epoch_groups(records, seed, epoch, control=False, *, rewrite=False, equal_ex
     if epoch < 1 or len(records) % 3:
         raise ValueError('Expected full triples and one-based epoch')
     pools = defaultdict(list)
+    extra = []
     seen = set()
     for i in range(0, len(records), 3):
         group = records[i:i+3]
@@ -74,6 +75,11 @@ def epoch_groups(records, seed, epoch, control=False, *, rewrite=False, equal_ex
                     r['case_id'] != f'{gid}/{j}' for j, r in enumerate(group))):
             raise ValueError('Bad fit group: ' + gid)
         seen.add(gid)
+        if subqueries and gid.endswith('/qt'):
+            if not key[1]:
+                raise ValueError('Subquery requires history')
+            extra.append(i)
+            continue
         pools[key, sum(r['delta_target'] > 0 for r in group)].append(i)
     ids = []
     for key, quotas in plan.items():
@@ -88,6 +94,10 @@ def epoch_groups(records, seed, epoch, control=False, *, rewrite=False, equal_ex
             random.Random(f'balanced:{seed}:{key}:{positives}').shuffle(pool)
             start = (epoch-1)*count
             ids.extend(pool[j % len(pool)] for j in range(start, start+count))
+    if subqueries:
+        if not balanced_content or len(extra) != 29:
+            raise ValueError('Missing subquery groups or base schedule')
+        ids.extend(extra)
     if not control and len(set(ids)) != len(ids):
         raise ValueError('Duplicate in main epoch')
     metrics = {}
@@ -104,12 +114,18 @@ def epoch_groups(records, seed, epoch, control=False, *, rewrite=False, equal_ex
     expected = REWRITE_COUNTS if rewrite else (1360, 1632, 561, 209)
     if equal_expand or positive_expand:
         expected = (1337, 1779, 551, 275) if positive_expand else (1337, 1779, 511, 249)
-        if metrics["expand_history"]["distinct_groups"] != metrics["expand_initial"]["distinct_groups"]:
+        if metrics["expand_history"]["distinct_groups"] != metrics["expand_initial"]["distinct_groups"] + sum(
+                records[i]["operation"] == 0 for i in extra):
             raise ValueError("EXPAND must have equal distinct group counts")
     if balanced_content:
         expected = (1488, 2232, 588, 302)
-        if metrics["content_history"]["distinct_groups"] != metrics["content_initial"]["distinct_groups"]:
+        if metrics["content_history"]["distinct_groups"] != metrics["content_initial"]["distinct_groups"] + sum(
+                records[i]["operation"] == 1 for i in extra):
             raise ValueError("CONTENT must have equal distinct group counts")
+    if extra:
+        targets = [r["delta_target"] for i in extra for r in records[i:i+3]]
+        expected = (expected[0] + len(extra), expected[1] + len(targets),
+                    expected[2] + sum(t > 0 for t in targets), expected[3] + sum(t >= .30 for t in targets))
     if ((len(ids), history['n'], history['positive']) != expected[:3] or
             (not control and history['critical'] != expected[3])):
         raise ValueError('Unexpected exposure counts')

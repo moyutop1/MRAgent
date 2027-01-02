@@ -9,6 +9,7 @@ import sys
 import zipfile
 
 from utility.retrieve_v17 import HEADS, REFERENCE_SHA, SUPPLEMENT_SHA, run_name
+from utility import retrieve_v110 as v110
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "result/utility/retrieve_v1_7"
@@ -29,7 +30,9 @@ def experiments(miss_ablation):
     return {arm: (arm, 1) for arm in HEADS}
 
 
-def unified_experiments(write_control):
+def unified_experiments(write_control, content_pairs=False):
+    if content_pairs:
+        return {"R1": ("A", 1), "P1": ("A", 1)}
     plan = {"R1": ("A", 1), "R2": ("A", 2)}
     if write_control:
         plan["W2"] = ("A", 2)
@@ -37,12 +40,12 @@ def unified_experiments(write_control):
 
 
 def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False, transfer=False,
-            unified=False, write_control=False):
+            unified=False, write_control=False, content_pairs=False):
     rows = []
     reference = None
     plan = {"B": ("A", 1)} if transfer else experiments(miss_ablation)
     if unified:
-        plan = unified_experiments(write_control)
+        plan = unified_experiments(write_control, content_pairs)
     retrieve_sha = None
     for arm, (head, ratio) in plan.items():
         folder = root / arm
@@ -65,7 +68,14 @@ def package(root, seed, epochs, *, miss_ablation=False, reference_replay=False, 
                     or any(h["v19"] != init or h["miss_ratio"] != ratio for h in [selected, *history])
                     or any(h["training_mix"]["fit_rows"] != 4551 for h in history)):
                 raise ValueError(f"Inconsistent v1.9 run: {arm}")
-            if arm.startswith("R"):
+            if arm == "P1":
+                if (init.get("content_pairs") != v110.config()
+                        or any(h["content_pairs"]["states"] != v110.config()["states"]
+                               or h["content_pairs"]["counts"] != v110.COUNTS for h in history)):
+                    raise ValueError("Incomplete P1 supervision")
+            elif "content_pairs" in init or any("content_pairs" in h for h in history):
+                raise ValueError("Unexpected paired supervision on control")
+            if arm != "W2":
                 if retrieve_sha is not None and init["retrieve_sha256"] != retrieve_sha:
                     raise ValueError("RETRIEVE weights differ across arms")
                 retrieve_sha = init["retrieve_sha256"]
@@ -150,6 +160,7 @@ def main():
     schedule = parser.add_mutually_exclusive_group()
     schedule.add_argument("--v18-b", action="store_true", help="WRITE v9 to RETRIEVE full fine-tuning only")
     schedule.add_argument("--v19", action="store_true", help="Warm-start v1.7, compare 1x/2x on both operations")
+    schedule.add_argument("--v110", action="store_true", help="Matched R1 control vs P1 with CONTENT pairs")
     parser.add_argument("--retrieve-checkpoint", type=Path, help="v1.7 latent_factors model.best_internal.pt")
     parser.add_argument("--write-control", action="store_true", help="Also run WRITE v9 with 2x on both operations")
     parser.add_argument("--write-checkpoint", type=Path)
@@ -162,15 +173,18 @@ def main():
     parser.add_argument("--reference-replay", action="store_true",
                         help="Fixed-target diagnostic on edited fit text. Select on original conv-47 only.")
     args = parser.parse_args()
-    if (args.retrieve_checkpoint or args.write_control) and not args.v19:
-        parser.error("--retrieve-checkpoint and --write-control require --v19")
+    if args.write_control and not args.v19:
+        parser.error("--write-control requires --v19")
+    unified = args.v19 or args.v110
+    if args.retrieve_checkpoint and not unified:
+        parser.error("--retrieve-checkpoint requires --v19 or --v110")
     if args.write_checkpoint and not (args.v18_b or args.write_control):
         parser.error("--write-checkpoint requires --v18-b or --v19 --write-control")
-    if args.v18_b or args.v19:
+    if args.v18_b or unified:
         args.balanced_content = args.reference_replay = True
     if args.reference_replay and not args.balanced_content:
         parser.error("--reference-replay requires --miss-ablation --balanced-content")
-    if args.balanced_content and not (args.miss_ablation or args.v18_b or args.v19):
+    if args.balanced_content and not (args.miss_ablation or args.v18_b or unified):
         parser.error("--balanced-content requires --miss-ablation")
     name = "retrieve_v1_7_miss" if args.miss_ablation else run_name(args.equal_expand, args.positive_expand)
     if args.balanced_content:
@@ -181,6 +195,8 @@ def main():
         name = "retrieve_v1_8"
     if args.v19:
         name = "retrieve_v1_9"
+    if args.v110:
+        name = "retrieve_v1_10"
     default_root = OUT.with_name(name)
     root = (args.output_root or default_root).resolve() / f"conv-47_seed{args.seed}"
     env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
@@ -188,7 +204,7 @@ def main():
            "--seed", str(args.seed), "--epochs", str(args.epochs), "--holdout", "conv-47"]
     if args.equal_expand:
         cmd.append("--equal-expand")
-    if args.positive_expand or args.miss_ablation or args.v18_b or args.v19:
+    if args.positive_expand or args.miss_ablation or args.v18_b or unified:
         cmd.append("--positive-expand")
     if args.balanced_content:
         cmd.append("--balanced-content")
@@ -200,10 +216,10 @@ def main():
     if args.v18_b:
         cmd.extend(["--v18-write", str(source.resolve())])
         plan = {"B": ("A", 1)}
-    if args.v19:
-        plan = unified_experiments(args.write_control)
+    if unified:
+        plan = unified_experiments(args.write_control, args.v110)
         prior = args.retrieve_checkpoint or OUT.parent / "retrieve_v1_7_refs/conv-47_seed7/A/model.best_internal.pt"
-        inputs = {arm: (["--v19-retrieve", str(prior.resolve())] if arm.startswith("R") else
+        inputs = {arm: (["--v19-retrieve", str(prior.resolve())] if arm != "W2" else
                         ["--v19-write", str(source.resolve())]) for arm in plan}
         for flag, path in inputs.values():
             if not Path(path).is_file():
@@ -212,13 +228,16 @@ def main():
 
     def command(arm):
         head, ratio = plan[arm]
-        return cmd + inputs.get(arm, []) + ["--v17", head, "--miss-ratio", str(ratio), "--output", str(root / arm)]
+        flags = ["--content-pairs"] if arm == "P1" else []
+        return cmd + inputs.get(arm, []) + flags + ["--v17", head, "--miss-ratio", str(ratio), "--output", str(root / arm)]
 
     if args.check_only:
         # Validate the common split once and exercise the non-default ratio guard.
         print("Experiment arms (head, miss ratio):", plan, flush=True)
         sample = "B" if args.v18_b else "C" if args.miss_ablation else "A"
         checks = (["R2", "W2"] if args.write_control else ["R2"]) if args.v19 else [sample]
+        if args.v110:
+            checks = ["P1"]
         for arm in checks:
             subprocess.run(command(arm) + ["--check-only"], cwd=ROOT, env=env, check=True)
         return
@@ -226,7 +245,7 @@ def main():
         parser.error(f"Run exists: {root}. Choose a fresh --output-root.")
     for arm, (head, ratio) in plan.items():
         folder = root / arm
-        scope = "EXPAND + CONTENT" if args.v19 else "EXPAND"
+        scope = "EXPAND + CONTENT" if unified else "EXPAND"
         print(f"Starting {arm}: v1.7 head {head} ({HEADS[head]}), {scope} miss {ratio}:1", flush=True)
         # The trainer owns the empty run directory. Keep its log outside until done.
         root.mkdir(parents=True, exist_ok=True)
@@ -242,8 +261,8 @@ def main():
                 raise SystemExit(f"{arm} failed. See {log}")
         log.replace(folder / "train.log")
     package(root, args.seed, args.epochs, miss_ablation=args.miss_ablation,
-            reference_replay=args.reference_replay, transfer=args.v18_b, unified=args.v19,
-            write_control=args.write_control)
+            reference_replay=args.reference_replay, transfer=args.v18_b, unified=unified,
+            write_control=args.write_control, content_pairs=args.v110)
 
 
 if __name__ == "__main__":

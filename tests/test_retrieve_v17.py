@@ -74,6 +74,30 @@ class RetrieveV17Test(unittest.TestCase):
         torch.testing.assert_close(result(1)[0], result(2)[0])
 
     def test_retrieve_warm_start_and_package(self):
+        self._check_warm_start_and_package(False)
+
+    def test_content_pairs_warm_start_and_package(self):
+        self._check_warm_start_and_package(True)
+
+    def test_content_pair_integrity_and_weighting(self):
+        folder = tr.REWRITE_DATA.parent.parent / "content_pairs_v1"
+        rows, kinds = tr.v110.load_pairs(folder, [])
+        self.assertEqual(len(rows), 450)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            tr.v110.load_pairs(folder, [rows[-1]])
+        plan = tr.v110.schedule(kinds, 7, 1, 76)
+        self.assertEqual(plan, tr.v110.schedule(kinds, 7, 1, 76))
+        self.assertNotEqual(plan, tr.v110.schedule(kinds, 7, 2, 76))
+        self.assertEqual(sorted(i for ids, _ in plan for i in ids), list(range(450)))
+        weights = dict.fromkeys(tr.v110.COUNTS, 0.)
+        for ids, ws in plan:
+            for i, j, w in zip(ids[::2], ids[1::2], ws, strict=True):
+                self.assertEqual((i % 2, j), (0, i + 1))
+                weights[kinds[i // 2]] += w
+        for v in weights.values():
+            self.assertAlmostEqual(v / len(plan), 1/3)
+
+    def _check_warm_start_and_package(self, paired):
         ds = data()
         config = dict(input_dim=22, hidden_dim=12, num_heads=3, comparison="field", structural_dim=8,
                       relation_state_count=6, cue_relation_state_count=None)
@@ -94,7 +118,7 @@ class RetrieveV17Test(unittest.TestCase):
             for key, value in model.state_dict().items():
                 torch.testing.assert_close(value, state[key])
             root = Path(tmp) / "conv-47_seed7"
-            for arm, (head, ratio) in unified_experiments(False).items():
+            for arm, (head, ratio) in unified_experiments(False, paired).items():
                 folder = root / arm
                 folder.mkdir(parents=True)
                 info = dict(meta, arm=arm, mode="full", miss_scope="both", miss_ratio=ratio,
@@ -103,8 +127,17 @@ class RetrieveV17Test(unittest.TestCase):
                                        hidden_dim=12, heads=3, arm="rewrite", v17=head, holdout="conv-47",
                                        positive_expand=True, miss_ratio=ratio, v19_retrieve=str(src),
                                        balanced_content=True)
-                with patch.object(tr, "epoch_groups", return_value=([0, 3, 6, 9], {"fit_rows": 12})):
-                    tr.fit(ds, ds, args, "cpu", review=(set(), {}), reference_dev=ds, transfer=(state, info))
+                pairs = None
+                if arm == "P1":
+                    info["content_pairs"] = tr.v110.config()
+                    rows, kinds = tr.v110.load_pairs(tr.REWRITE_DATA.parent.parent / "content_pairs_v1", [])
+                    records, texts = tr.prepare(rows, rewrite_only=True, content_paths=True)
+                    emb = torch.nn.functional.normalize(torch.randn(len(texts), 12))
+                    pairs = (tr.dataset(records, emb), kinds)
+                repeats = 12 if paired else 1
+                with patch.object(tr, "epoch_groups", return_value=([0, 3, 6, 9]*repeats, {"fit_rows": 12*repeats})):
+                    tr.fit(ds, ds, args, "cpu", review=(set(), {}), reference_dev=ds,
+                           transfer=(state, info), content_pairs=pairs)
                 out = torch.load(folder / "model.best_internal.pt", map_location="cpu", weights_only=True)
                 self.assertEqual(out["v19"], info)
                 self.assertNotIn("v18", out)
@@ -118,9 +151,9 @@ class RetrieveV17Test(unittest.TestCase):
                         reference_replay=dict(inputs_sha256=tr.v17.REFERENCE_SHA),
                         data_sha256="d", snapshot="bge", review={}))
                 (folder / "train.log").touch()
-            with zipfile.ZipFile(package(root, 7, 1, reference_replay=True, unified=True)) as z:
+            with zipfile.ZipFile(package(root, 7, 1, reference_replay=True, unified=True, content_pairs=paired)) as z:
                 rows = list(csv.DictReader(z.read("epoch_comparison.csv").decode("utf-8-sig").splitlines()))
-                self.assertEqual({r["arm"] for r in rows}, {"R1", "R2"})
+                self.assertEqual({r["arm"] for r in rows}, {"R1", "P1" if paired else "R2"})
                 self.assertEqual(len(rows), 24)
                 for r in rows:
                     self.assertEqual(r["miss_scope"], "both")

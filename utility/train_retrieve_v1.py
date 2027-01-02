@@ -21,6 +21,7 @@ from utility import retrieve_history_pairs as hp
 from utility import retrieve_v15 as v15
 from utility import retrieve_v17 as v17
 from utility import retrieve_v18 as v18
+from utility import retrieve_v110 as v110
 from utility.retrieve_positive_mix import content_weights, expand_weights, epoch_groups
 from utility.run_write_v9 import ROOT
 from utility.write_lifecycle_data import FACTOR_NAMES, read_jsonl
@@ -369,7 +370,7 @@ def dump(path, obj):
     path.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n", encoding="utf8")
 
 
-def fit(train, dev, args, device, *, review=None, reference_dev=None, transfer=None):
+def fit(train, dev, args, device, *, review=None, reference_dev=None, transfer=None, content_pairs=None):
     torch.manual_seed(args.seed)
     head_arm = getattr(args, "v17", None)
     equal_expand = getattr(args, "equal_expand", False)
@@ -408,6 +409,10 @@ def fit(train, dev, args, device, *, review=None, reference_dev=None, transfer=N
                                        subqueries=transfer is not None)
         seen = 0
         loader = batches(train, args.batch_size, args.seed + epoch, starts=starts)
+        if content_pairs is not None:
+            paired, kinds = content_pairs
+            plan = v110.schedule(kinds, args.seed, epoch, len(loader))
+            pair_seen, pair_total = 0, 0.
         pair_steps = defaultdict(list)
         margin_count = 0
         if variant in ("B", "C"):
@@ -437,6 +442,21 @@ def fit(train, dev, args, device, *, review=None, reference_dev=None, transfer=N
                 pair_pred = forward_batch(model, extra)
                 loss = loss + hp.PAIR_WEIGHT * hp.difference_loss(
                     pair_pred["delta_utility"], extra["delta_target"])
+            if content_pairs is not None and plan[step][0]:
+                indices, weights = plan[step]
+                paired_batch = move_batch(collate_lifecycle([paired[i] for i in indices]), device)
+                # Give the auxiliary forward its own dropout stream so the next main
+                # batch uses the same RNG state as the control.
+                cuda = torch.device(device).type == "cuda"
+                with torch.random.fork_rng(devices=[torch.cuda.current_device()] if cuda else []):
+                    seed = args.seed + 1000000 + epoch * len(loader) + step
+                    torch.random.default_generator.manual_seed(seed)
+                    if cuda:
+                        torch.cuda.manual_seed(seed)
+                    aux = v110.objective(forward_batch(model, paired_batch), paired_batch, weights)
+                loss = loss + v110.WEIGHT * aux
+                pair_total += aux.item()
+                pair_seen += len(indices)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
             opt.step()
@@ -445,6 +465,11 @@ def fit(train, dev, args, device, *, review=None, reference_dev=None, transfer=N
         if seen != (mix["fit_rows"] if mix else len(train)):
             raise ValueError("Incomplete training epoch")
         report = dict(epoch=epoch, train_loss=total/seen)
+        if content_pairs is not None:
+            if pair_seen != len(paired):
+                raise ValueError("Incomplete CONTENT pair epoch")
+            report["content_pairs"] = dict(states=pair_seen, counts=Counter(kinds),
+                                           loss=pair_total / len(loader))
         if mix:
             report["training_mix"] = mix
         if variant or replay:
@@ -543,6 +568,7 @@ def main():
     init.add_argument("--v18-write", help="B only, initialize all compatible parameters from WRITE v9")
     init.add_argument("--v19-retrieve", help="Full v1.7 RETRIEVE initialization, unified miss penalty")
     init.add_argument("--v19-write", help="WRITE control with unified miss penalty")
+    p.add_argument("--content-pairs", action="store_true", help="v1.10 P1 on top of R1")
     p.add_argument("--output", type=Path)
     p.add_argument("--holdout", choices=(*CONVERSATIONS, "none"), default="conv-47")
     p.add_argument("--seed", type=int, default=7)
@@ -555,6 +581,8 @@ def main():
     p.add_argument("--check-only", action="store_true", help="Validate data without loading BGE")
     args = p.parse_args()
     unified = args.v19_retrieve is not None or args.v19_write is not None
+    if args.content_pairs and (not args.v19_retrieve or args.miss_ratio != 1):
+        p.error("--content-pairs requires --v19-retrieve and --miss-ratio 1")
     if unified and (not (args.v19_retrieve or args.v19_write) or not args.reference_replay
                     or args.hidden_dim != 384 or args.heads != 6 or args.output is None):
         p.error("v1.9 requires a checkpoint, --reference-replay, 384/6 and a separate --output")
@@ -640,8 +668,15 @@ def main():
                             subquery_sha256=v18.SUBQUERY_SHA, subquery_rows=87)
             extra = v18.subqueries(args.data.parent.parent / "v1_8/subqueries.jsonl", revised_fit)
         rows = revised_fit + extra + [r for r in rows if r["sample_id"] == args.holdout]
-    records, texts = prepare(rows + secondary, rewrite_only=args.arm == "rewrite", content_paths=bool(args.v17))
-    reference_records = records[len(rows):]
+    pair_rows = []
+    if args.content_pairs:
+        pair_rows, kinds = v110.load_pairs(args.data.parent.parent / "content_pairs_v1", revised_fit + extra)
+        transfer[1].update(arm="P1", content_pairs=v110.config())
+    records, texts = prepare(rows + secondary + pair_rows, rewrite_only=args.arm == "rewrite",
+                             content_paths=bool(args.v17))
+    end = len(rows) + len(secondary)
+    reference_records = records[len(rows):end]
+    pair_records = records[end:]
     records = records[:len(rows)]
     training = [r for r in records if r["sample_id"] != args.holdout]
     validation = [r for r in records if r["sample_id"] == args.holdout]
@@ -704,7 +739,9 @@ def main():
     train = dataset(training, emb)
     dev = dataset(validation, emb) if validation else None
     reference_dev = dataset(reference_records, emb) if reference_records else None
-    fit(train, dev, args, torch.device("cuda"), review=review, reference_dev=reference_dev, transfer=transfer)
+    content_pairs = (dataset(pair_records, emb), kinds) if pair_records else None
+    fit(train, dev, args, torch.device("cuda"), review=review, reference_dev=reference_dev,
+        transfer=transfer, content_pairs=content_pairs)
     print("Completed:", args.output, flush=True)
 
 

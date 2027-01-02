@@ -1,5 +1,35 @@
 # RETRIEVE v1 配对数据
 
+## v1.10 真实历史 CONTENT 配对实验
+
+在已跑过 v1.9 的 AutoDL 仓库执行。新补充集随 Git 同步，沿用机器上已有的
+v1.9 基础数据、本地 BGE 和 v1.7 refs A 检查点。默认权重路径见下节。
+
+```bash
+set -euo pipefail
+cd /root/autodl-tmp/MRAgent
+git pull --ff-only origin main
+PY=/root/miniconda3/envs/mra/bin/python
+args=(--v110 --seed 7 --epochs 16)
+"$PY" -u -m utility.run_retrieve_v17 "${args[@]}" --check-only
+"$PY" -u -m utility.run_retrieve_v17 "${args[@]}"
+"$PY" -m zipfile -t result/utility/retrieve_v1_10/conv-47_seed7.results.zip
+```
+
+R1 和 P1 均从同一份 RETRIEVE 权重开始，两个操作的漏选倍率为 1。每轮共用
+4,551 条主训练记录，按原顺序更新，保留原版 conv-47 选轮和修订版诊断。
+预检走 P1，覆盖 R1 依赖与新增配对。P1 每轮另读一次
+`data/utility/retrieve_lifecycle/content_pairs_v1/` 的 225 对真实 CONTENT 决策。
+按 fit.pairs.json 的顺序匹配 fit.semantic.jsonl.gz 中前后两行，独立于主任务三元组。
+fit.audit.jsonl.gz 和 manifest.json 仅供审计。仅使用 conv-30、43、44 的训练题。
+
+每对取两端的回归、动作、因子、关系损失均值，另加前后效用差的 Smooth L1
+损失。21 对持续保留、49 对转为跳过、155 对持续跳过，每类占总配对损失的三分之一。
+辅助损失系数为 0.10。配对均匀分布在原有优化步骤中，不增加更新次数。检查
+`P1/history.jsonl` 的 content_pairs 计数和损失，比较 epoch_comparison.csv
+中的 history_RETRIEVE_CONTENT 漏选率、关键召回、效用保留、误放和四切片通过次数。
+本次为本地初标，后端 Δ ≥ 0.30 的只有 1 对。尚未验证效果。
+
 ## v1.9 旧 RETRIEVE 权重与两种操作的漏选代价
 
 沿用 v1.8 的 4,551 条每轮采样、子问题、原版选轮、修订版诊断和三轮检索。

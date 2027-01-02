@@ -1,0 +1,31 @@
+{
+  "status": "local_first_pass",
+  "layout": "paired rows, not triples",
+  "split": "fit",
+  "inputs_sha256": "f4532ce2562ce3654871bc6c7676dd8425272452774e70365084b74f6c00dc79",
+  "labels_sha256": "1a3bacf616220aea72d0a36c007f26ef57286d60a239e37a69b686fff2aa2f76",
+  "subquery_sha256": "4f1269606897aaf8ea9b3144a9e6d3f7ff6a0c97f03fbadd18819c13c6be9081",
+  "pairs": 225,
+  "states": 450,
+  "questions": 75,
+  "samples": {
+    "conv-30": 72,
+    "conv-43": 119,
+    "conv-44": 34
+  },
+  "transitions": {
+    "SELECT→SELECT": 21,
+    "SKIP→SKIP": 155,
+    "SELECT→SKIP": 49
+  },
+  "excluded_by_first_reason": {
+    "original": 42,
+    "review": 20,
+    "replay": 51
+  },
+  "files": {
+    "fit.semantic.jsonl.gz": "3389bfc304fb7694b6f741505cf2330d86945aa75235d868cbad3544cfef3d3a",
+    "fit.audit.jsonl.gz": "248e2ad9394b1652eca798372cb623a9696a97db65d050a8a07f4e283d67a676",
+    "fit.pairs.json": "ab4c9182fd6cb3803dc491f0151c9d053176297b989a0cf049a6120d8f01bdb2"
+  }
+}
